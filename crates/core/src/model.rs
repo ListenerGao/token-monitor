@@ -1,0 +1,426 @@
+use std::path::PathBuf;
+
+use chrono::{DateTime, Duration, Utc};
+use serde::{Deserialize, Serialize};
+
+/// Reliability and provenance tier of a provider's quota reading.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DataSourceKind {
+    /// Parsed from official local session/rollout logs (e.g. Codex CLI).
+    LiveLocalLog,
+    /// Fetched from an official local CLI status command (e.g. `agy -p=/usage`).
+    LiveCli,
+    /// Fetched directly from an official provider usage API.
+    LiveApi,
+    /// Manual cycle calibration combined with local session activity tracking.
+    CalibratedTracked,
+    /// Provider is configured but no data could be found yet.
+    Offline,
+}
+
+impl DataSourceKind {
+    pub fn badge_label(self) -> &'static str {
+        match self {
+            Self::LiveLocalLog => "实时日志",
+            Self::LiveCli => "官方 CLI",
+            Self::LiveApi => "官方接口",
+            Self::CalibratedTracked => "校准+追踪",
+            Self::Offline => "待同步",
+        }
+    }
+}
+
+/// How the top menu bar headline percentage is aggregated across enabled providers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AggregationMode {
+    /// Arithmetic mean of each enabled provider's effective remaining percentage (default).
+    Average,
+    /// Minimum remaining percentage across enabled providers (bottleneck view).
+    Minimum,
+}
+
+impl Default for AggregationMode {
+    fn default() -> Self {
+        Self::Average
+    }
+}
+
+impl AggregationMode {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Average => "平均剩余",
+            Self::Minimum => "最低剩余",
+        }
+    }
+
+    pub fn toggle(self) -> Self {
+        match self {
+            Self::Average => Self::Minimum,
+            Self::Minimum => Self::Average,
+        }
+    }
+}
+
+/// Visual/notification urgency level derived from remaining percentage.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum QuotaSeverity {
+    Normal,
+    Warning,
+    Critical,
+    Unknown,
+}
+
+/// A single rate-limit or subscription quota window (e.g. 5h rolling window or 7d weekly quota).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct QuotaWindow {
+    pub id: String,
+    pub label: String,
+    pub window_minutes: Option<u32>,
+    /// Remaining percentage clamped to 0.0..=100.0.
+    pub remaining_percent: f64,
+    /// Used percentage clamped to 0.0..=100.0.
+    pub used_percent: f64,
+    pub resets_at: Option<DateTime<Utc>>,
+    /// True when `resets_at` has already passed since the last recorded sample.
+    pub reset_elapsed: bool,
+    pub detail: Option<String>,
+}
+
+impl QuotaWindow {
+    pub fn from_used_percent(
+        id: impl Into<String>,
+        label: impl Into<String>,
+        window_minutes: Option<u32>,
+        used_percent: f64,
+        resets_at: Option<DateTime<Utc>>,
+        now: DateTime<Utc>,
+    ) -> Self {
+        let reset_elapsed = resets_at.is_some_and(|r| r <= now);
+        let (effective_used, effective_remaining) = if reset_elapsed {
+            (0.0, 100.0)
+        } else {
+            let clamped = used_percent.clamp(0.0, 100.0);
+            (clamped, (100.0 - clamped).clamp(0.0, 100.0))
+        };
+
+        Self {
+            id: id.into(),
+            label: label.into(),
+            window_minutes,
+            remaining_percent: effective_remaining,
+            used_percent: effective_used,
+            resets_at,
+            reset_elapsed,
+            detail: None,
+        }
+    }
+}
+
+/// Normalized quota state for a single AI provider (Codex, Antigravity, future API providers).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProviderQuota {
+    pub provider_id: String,
+    pub display_name: String,
+    pub plan_label: Option<String>,
+    pub source_kind: DataSourceKind,
+    /// Effective remaining percentage representing this provider in the menu bar headline.
+    pub primary_remaining_percent: Option<f64>,
+    pub windows: Vec<QuotaWindow>,
+    pub active_models: Vec<String>,
+    pub today_tokens: u64,
+    pub today_requests: u64,
+    pub updated_at: DateTime<Utc>,
+    pub status_note: Option<String>,
+    pub error: Option<String>,
+}
+
+impl ProviderQuota {
+    /// Returns the soonest non-elapsed reset timestamp among all windows.
+    pub fn next_reset_at(&self, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
+        self.windows
+            .iter()
+            .filter_map(|w| w.resets_at)
+            .filter(|t| *t > now)
+            .min()
+    }
+}
+
+/// Granular per-turn/per-request usage record persisted to SQLite for future daily & per-project review.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UsageEvent {
+    /// Deterministic deduplication key (e.g. `codex:<file>:<line>` or `antigravity:<conv>:<step>`).
+    pub event_uid: String,
+    pub timestamp: DateTime<Utc>,
+    pub provider_id: String,
+    pub model_id: String,
+    pub project_path: Option<String>,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub cache_tokens: u64,
+    pub estimated_cost_usd: Option<f64>,
+    pub source: String,
+}
+
+impl UsageEvent {
+    pub fn total_tokens(&self) -> u64 {
+        self.input_tokens
+            .saturating_add(self.output_tokens)
+            .saturating_add(self.cache_tokens)
+    }
+}
+
+/// User-entered calibration for subscription tools without an official public quota endpoint.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ManualCalibration {
+    pub provider_id: String,
+    pub window_label: String,
+    /// Remaining percentage recorded at `calibrated_at` (0.0..=100.0).
+    pub remaining_percent: f64,
+    pub calibrated_at: DateTime<Utc>,
+    pub resets_at: DateTime<Utc>,
+    /// Cycle duration in minutes for automatic rollover once `resets_at` passes (default 300 = 5h).
+    pub cycle_minutes: u32,
+    /// Optional estimated token budget per cycle for automatic post-calibration burn estimation.
+    pub token_budget_hint: Option<u64>,
+}
+
+impl ManualCalibration {
+    pub fn default_antigravity(now: DateTime<Utc>) -> Self {
+        Self {
+            provider_id: "antigravity".to_string(),
+            window_label: "订阅周期窗口".to_string(),
+            remaining_percent: 100.0,
+            calibrated_at: now,
+            resets_at: now + Duration::hours(5),
+            cycle_minutes: 300,
+            token_budget_hint: Some(2_000_000),
+        }
+    }
+
+    /// Computes effective `(resets_at, rolled_over)` if the calibrated reset deadline has elapsed.
+    pub fn effective_reset(&self, now: DateTime<Utc>) -> (DateTime<Utc>, bool) {
+        if self.resets_at > now {
+            return (self.resets_at, false);
+        }
+        let cycle = i64::from(self.cycle_minutes.max(15));
+        let cycle_secs = cycle * 60;
+        let elapsed_secs = (now - self.resets_at).num_seconds().max(0);
+        let cycles_passed = (elapsed_secs / cycle_secs) + 1;
+        let next_reset = self.resets_at + Duration::seconds(cycles_passed * cycle_secs);
+        (next_reset, true)
+    }
+}
+
+/// Persistent user configuration.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AppConfig {
+    pub aggregation_mode: AggregationMode,
+    pub refresh_interval_secs: u64,
+    pub notify_warning_threshold: f64,
+    pub notify_critical_threshold: f64,
+    pub notifications_enabled: bool,
+    pub enabled_providers: Vec<String>,
+    pub calibrations: Vec<ManualCalibration>,
+    pub codex_sessions_dir: Option<PathBuf>,
+    pub antigravity_brain_dirs: Vec<PathBuf>,
+    pub codex_binary_path: Option<PathBuf>,
+    pub agy_binary_path: Option<PathBuf>,
+    #[serde(skip)]
+    pub disable_codex_cli: bool,
+    #[serde(skip)]
+    pub disable_agy_cli: bool,
+}
+
+impl Default for AppConfig {
+    fn default() -> Self {
+        Self {
+            aggregation_mode: AggregationMode::Average,
+            refresh_interval_secs: 30,
+            notify_warning_threshold: 20.0,
+            notify_critical_threshold: 5.0,
+            notifications_enabled: true,
+            enabled_providers: vec!["codex".to_string(), "antigravity".to_string()],
+            calibrations: Vec::new(),
+            codex_sessions_dir: None,
+            antigravity_brain_dirs: Vec::new(),
+            codex_binary_path: None,
+            agy_binary_path: None,
+            disable_codex_cli: false,
+            disable_agy_cli: false,
+        }
+    }
+}
+
+impl AppConfig {
+    pub fn is_provider_enabled(&self, provider_id: &str) -> bool {
+        self.enabled_providers.iter().any(|p| p == provider_id)
+    }
+
+    pub fn calibration_for(&self, provider_id: &str) -> Option<&ManualCalibration> {
+        self.calibrations
+            .iter()
+            .find(|c| c.provider_id == provider_id)
+    }
+
+    pub fn upsert_calibration(&mut self, calibration: ManualCalibration) {
+        if let Some(existing) = self
+            .calibrations
+            .iter_mut()
+            .find(|c| c.provider_id == calibration.provider_id)
+        {
+            *existing = calibration;
+        } else {
+            self.calibrations.push(calibration);
+        }
+    }
+}
+
+/// Aggregated state rendered in the macOS menu bar and popover.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DashboardSummary {
+    pub headline_percent: Option<f64>,
+    pub aggregation_mode: AggregationMode,
+    pub severity: QuotaSeverity,
+    pub providers: Vec<ProviderQuota>,
+    pub refreshed_at: DateTime<Utc>,
+}
+
+impl DashboardSummary {
+    /// Short monospaced string displayed beside the macOS menu bar icon.
+    pub fn menu_bar_title(&self) -> String {
+        match self.headline_percent {
+            Some(pct) => format!("{:.0}%", pct.clamp(0.0, 100.0).round()),
+            None => "--%".to_string(),
+        }
+    }
+}
+
+/// Aggregated daily usage row (reserved hook for future daily token/cost review UI).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DailyUsageRow {
+    pub day_utc: String,
+    pub provider_id: String,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub cache_tokens: u64,
+    pub requests: u64,
+    pub estimated_cost_usd: f64,
+}
+
+/// Aggregated per-project usage row (reserved hook for future project token/cost review UI).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProjectUsageRow {
+    pub project_path: String,
+    pub provider_id: String,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub cache_tokens: u64,
+    pub requests: u64,
+    pub estimated_cost_usd: f64,
+}
+
+/// Formats a human-readable countdown string to `resets_at`.
+pub fn format_countdown(resets_at: Option<DateTime<Utc>>, now: DateTime<Utc>) -> String {
+    let Some(target) = resets_at else {
+        return "未设置".to_string();
+    };
+    let delta = (target - now).num_seconds();
+    if delta <= 0 {
+        return "已重置".to_string();
+    }
+    let days = delta / 86_400;
+    let hours = (delta % 86_400) / 3_600;
+    let mins = (delta % 3_600) / 60;
+    let secs = delta % 60;
+
+    if days > 0 {
+        format!("{days}d {hours}h")
+    } else if hours > 0 {
+        format!("{hours}h {mins:02}m")
+    } else if mins > 0 {
+        format!("{mins}m {secs:02}s")
+    } else {
+        format!("{secs}s")
+    }
+}
+
+/// Formats token counts compactly (e.g. `12.4K`, `1.85M`).
+pub fn format_tokens(tokens: u64) -> String {
+    if tokens >= 1_000_000 {
+        format!("{:.2}M", tokens as f64 / 1_000_000.0)
+    } else if tokens >= 1_000 {
+        format!("{:.1}K", tokens as f64 / 1_000.0)
+    } else {
+        tokens.to_string()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn countdown_formats_all_ranges() {
+        let now = DateTime::parse_from_rfc3339("2026-12-01T00:00:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+
+        assert_eq!(format_countdown(None, now), "未设置");
+        assert_eq!(
+            format_countdown(Some(now - Duration::seconds(10)), now),
+            "已重置"
+        );
+        assert_eq!(
+            format_countdown(Some(now + Duration::seconds(45)), now),
+            "45s"
+        );
+        assert_eq!(
+            format_countdown(Some(now + Duration::seconds(12 * 60 + 5)), now),
+            "12m 05s"
+        );
+        assert_eq!(
+            format_countdown(Some(now + Duration::minutes(135)), now),
+            "2h 15m"
+        );
+        assert_eq!(
+            format_countdown(Some(now + Duration::hours(51)), now),
+            "2d 3h"
+        );
+    }
+
+    #[test]
+    fn quota_window_resets_when_elapsed() {
+        let now = DateTime::parse_from_rfc3339("2026-12-01T10:00:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        let past = now - Duration::minutes(5);
+        let win = QuotaWindow::from_used_percent("w1", "5 小时窗口", Some(300), 82.0, Some(past), now);
+        assert!(win.reset_elapsed);
+        assert_eq!(win.remaining_percent, 100.0);
+        assert_eq!(win.used_percent, 0.0);
+    }
+
+    #[test]
+    fn calibration_rolls_over_automatically() {
+        let start = DateTime::parse_from_rfc3339("2026-12-01T00:00:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        let cal = ManualCalibration {
+            provider_id: "antigravity".to_string(),
+            window_label: "5h".to_string(),
+            remaining_percent: 40.0,
+            calibrated_at: start,
+            resets_at: start + Duration::hours(5),
+            cycle_minutes: 300,
+            token_budget_hint: None,
+        };
+        let later = start + Duration::hours(7);
+        let (next_reset, rolled) = cal.effective_reset(later);
+        assert!(rolled);
+        assert_eq!(next_reset, start + Duration::hours(10));
+    }
+}

@@ -1,0 +1,57 @@
+# model-quota-dashboard
+
+基于 Rust 与 [Rune](https://github.com/anomalyco/rune) 构建的 macOS 菜单栏 AI 模型额度看板：常驻顶部菜单栏一眼查看剩余总量，点击展开弹窗查看不同模型的剩余额度进度与重置倒计时。
+
+## 核心功能
+
+- **菜单栏常驻展示**：无 Dock 图标运行，顶部菜单栏实时展示各模型平均剩余百分比（支持在面板中切换为「最低剩余 %」），点击图标展开毛玻璃看板，右键唤出快捷菜单。
+- **Codex 订阅实时采集**：优先通过官方 `codex app-server` 的 `account/rateLimits/read` 接口实时拉取 5 小时 / 周窗口剩余百分比与精确重置倒计时（零 Token 消耗，带 180 秒缓存），离线时自动回退至 `~/.codex/sessions` 本地会话日志，并持续记录项目目录与 Token 用量。
+- **Antigravity 订阅实时采集**：直接调用官方 `agy --output-format json -p=/usage` 获取 Gemini 与 Claude / GPT 两组模型的 5 小时 / 周额度与精确重置倒计时（带 180 秒缓存避免频繁拉起），并叠加本地会话 Token 追踪；离线时可回退至手动校准。
+- **多模型与复盘预留**：通过 `QuotaProvider` Trait 可插拔接入更多模型；本地 SQLite 同步落盘 `quota_snapshots` 与 `usage_events`，为后期按天 / 按项目的 Token 与费用复盘预留数据结构。
+
+## 快速开始
+
+运行前提：macOS 14+，已安装 Rust (`rustc` / `cargo`) 与 Xcode Command Line Tools。
+
+```bash
+cargo run -p model-quota-app
+```
+
+打包并安装到「应用程序」（`/Applications/QuotaPulse.app`，中文显示名「额度脉搏」）：
+
+```bash
+./scripts/bundle-macos.sh --install
+open /Applications/QuotaPulse.app
+```
+
+## 使用说明
+
+一键检测本机 Codex 与 Antigravity 实时采集结果（JSON 输出）：
+
+```bash
+cargo run -p model-quota-app -- --probe
+```
+
+开发调试时启动并直接展开面板（默认仅驻留菜单栏，点击图标展开）：
+
+```bash
+cargo run -p model-quota-app -- --open
+```
+
+无头渲染预览（供开发与视觉回归自检）：
+
+```bash
+cargo run -p model-quota-app -- --snap .tmp/verify/popover-dark.png --scene dark
+cargo run -p model-quota-app -- --snap .tmp/verify/popover-light.png --scene light
+```
+
+运行核心库单元测试：
+
+```bash
+cargo test -p model-quota-core
+```
+
+## 相关文档
+
+- [项目进度与验证](ROADMAP.md)
+- [架构与数据源设计](docs/architecture.md)
