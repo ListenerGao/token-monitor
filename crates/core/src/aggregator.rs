@@ -112,6 +112,7 @@ mod tests {
         ProviderQuota {
             provider_id: id.to_string(),
             display_name: id.to_string(),
+            account_label: None,
             plan_label: None,
             source_kind: DataSourceKind::LiveLocalLog,
             primary_remaining_percent: pct,

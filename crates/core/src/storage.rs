@@ -297,6 +297,7 @@ mod tests {
         let provider = ProviderQuota {
             provider_id: "codex".to_string(),
             display_name: "Codex".to_string(),
+            account_label: Some("de***v@example.com".to_string()),
             plan_label: Some("Plus".to_string()),
             source_kind: DataSourceKind::LiveLocalLog,
             primary_remaining_percent: Some(72.0),

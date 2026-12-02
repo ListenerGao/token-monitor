@@ -124,6 +124,8 @@ impl QuotaWindow {
 pub struct ProviderQuota {
     pub provider_id: String,
     pub display_name: String,
+    #[serde(default)]
+    pub account_label: Option<String>,
     pub plan_label: Option<String>,
     pub source_kind: DataSourceKind,
     /// Effective remaining percentage representing this provider in the menu bar headline.
@@ -359,6 +361,38 @@ pub fn format_tokens(tokens: u64) -> String {
     }
 }
 
+/// Masks an email or account identifier for safe display and persistence
+/// (e.g. `hnthgys@gmail.com` -> `hn***s@gmail.com`).
+pub fn mask_account_label(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    if let Some((local, domain)) = trimmed.split_once('@')
+        && !local.is_empty()
+        && !domain.is_empty()
+    {
+        return format!("{}@{domain}", mask_segment(local, true));
+    }
+    mask_segment(trimmed, false)
+}
+
+fn mask_segment(seg: &str, keep_single_first: bool) -> String {
+    let chars: Vec<char> = seg.chars().collect();
+    match chars.len() {
+        0 => String::new(),
+        1 => {
+            if keep_single_first {
+                format!("{}***", chars[0])
+            } else {
+                "*".to_string()
+            }
+        }
+        2 | 3 => format!("{}***", chars[0]),
+        len => format!("{}{}***{}", chars[0], chars[1], chars[len - 1]),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -422,5 +456,18 @@ mod tests {
         let (next_reset, rolled) = cal.effective_reset(later);
         assert!(rolled);
         assert_eq!(next_reset, start + Duration::hours(10));
+    }
+
+    #[test]
+    fn masks_emails_and_plain_account_labels_safely() {
+        assert_eq!(mask_account_label("hnthgys@gmail.com"), "hn***s@gmail.com");
+        assert_eq!(mask_account_label("abcd@example.com"), "ab***d@example.com");
+        assert_eq!(mask_account_label("abc@example.com"), "a***@example.com");
+        assert_eq!(mask_account_label("ab@example.com"), "a***@example.com");
+        assert_eq!(mask_account_label("a@example.com"), "a***@example.com");
+        assert_eq!(mask_account_label("AcmeTeam"), "Ac***m");
+        assert_eq!(mask_account_label("xy"), "x***");
+        assert_eq!(mask_account_label("z"), "*");
+        assert_eq!(mask_account_label("   "), "");
     }
 }

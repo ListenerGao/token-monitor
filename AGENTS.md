@@ -5,7 +5,7 @@
 基于 Rust 与 `anomalyco/rune` 构建的 macOS 菜单栏 AI 模型额度看板，常驻顶部菜单栏展示综合剩余额度，点击展开弹窗查看各模型剩余百分比与重置倒计时，并预留多模型扩展与按天 / 按项目复盘口子。
 
 - 菜单栏常驻（无 Dock 图标）实时显示各模型平均 / 最低剩余百分比，点击弹出毛玻璃看板查看明细与重置倒计时
-- 首批支持 Codex 与 Antigravity 订阅套餐（均优先直连官方 CLI：`codex app-server` 与 `agy -p=/usage`，离线自动回退至本地会话日志与手动校准）
+- 首批支持 Codex 与 Antigravity 订阅套餐（均优先直连官方 CLI：`codex app-server` 与 `agy --settings` `statusLine` / `-p=/usage`，实时展示脱敏账号、套餐类型与各窗口剩余额度，离线自动回退至本地会话日志与手动校准）
 - 插件化 `QuotaProvider` Trait 与本地 SQLite 双表（`quota_snapshots` / `usage_events`），便于后续扩展新模型及按天 / 按项目复盘页面
 
 ## 核心目录结构

@@ -256,6 +256,7 @@ mod tests {
                 quota: ProviderQuota {
                     provider_id: "codex".to_string(),
                     display_name: "Codex".to_string(),
+                    account_label: None,
                     plan_label: None,
                     source_kind: DataSourceKind::LiveLocalLog,
                     primary_remaining_percent: Some(win.remaining_percent),

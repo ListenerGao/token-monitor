@@ -16,6 +16,7 @@ const FONT_TITLE: TextStyle = TextStyle::new(15.0, 650.0);
 const FONT_LABEL: TextStyle = TextStyle::new(13.0, 500.0);
 const FONT_BODY: TextStyle = TextStyle::new(12.5, 400.0);
 const FONT_CAPTION: TextStyle = TextStyle::new(11.5, 400.0).features("'tnum' 1");
+const FONT_PLAN: TextStyle = TextStyle::new(11.0, 600.0);
 const FONT_BADGE: TextStyle = TextStyle::new(10.5, 500.0);
 
 struct Palette {
@@ -311,27 +312,36 @@ fn overview_body(s: &UiState, p: &Palette) -> El {
 }
 
 fn provider_card(provider: &ProviderQuota, s: &UiState, p: &Palette) -> El {
-    let badge_bg = match provider.source_kind {
+    let plan_bg = match provider.source_kind {
         DataSourceKind::LiveLocalLog | DataSourceKind::LiveCli | DataSourceKind::LiveApi => {
             p.badge_live_bg
         }
         DataSourceKind::CalibratedTracked => p.badge_cal_bg,
         DataSourceKind::Offline => p.subtle_bg,
     };
-    let badge_fg = match provider.source_kind {
+    let plan_fg = match provider.source_kind {
         DataSourceKind::LiveLocalLog | DataSourceKind::LiveCli | DataSourceKind::LiveApi => p.green,
         DataSourceKind::CalibratedTracked => p.amber,
         DataSourceKind::Offline => p.text_muted,
     };
 
-    let primary_text = provider
-        .primary_remaining_percent
-        .map(|v| format!("{:.0}%", v.clamp(0.0, 100.0).round()))
-        .unwrap_or_else(|| "--%".to_string());
-    let primary_color = provider
-        .primary_remaining_percent
-        .map(|v| color_for_percent(v, p))
-        .unwrap_or(p.text_muted);
+    let (left_pill_text, left_pill_bg, left_pill_fg) =
+        if let Some(account) = provider.account_label.as_deref().filter(|a| !a.is_empty()) {
+            (account.to_string(), p.subtle_bg, p.text_secondary)
+        } else {
+            (
+                provider.source_kind.badge_label().to_string(),
+                p.subtle_bg,
+                p.text_muted,
+            )
+        };
+
+    let plan_text = provider
+        .plan_label
+        .as_deref()
+        .filter(|label| !label.is_empty())
+        .unwrap_or("订阅套餐")
+        .to_string();
 
     let mut card = col()
         .key(format!("card-{}", provider.provider_id))
@@ -361,19 +371,30 @@ fn provider_card(provider: &ProviderQuota, s: &UiState, p: &Palette) -> El {
                         )
                         .child(
                             row()
-                                .h(18.0)
-                                .px(6.0)
+                                .min_w(0.0)
+                                .h(19.0)
+                                .px(7.0)
                                 .center()
-                                .radius(9.0)
-                                .fill(badge_bg)
+                                .radius(9.5)
+                                .fill(left_pill_bg)
                                 .child(
-                                    text(provider.source_kind.badge_label())
+                                    text(left_pill_text)
+                                        .min_w(0.0)
+                                        .truncate()
                                         .font(FONT_BADGE)
-                                        .color(badge_fg),
+                                        .color(left_pill_fg),
                                 ),
                         ),
                 )
-                .child(text(primary_text).font(FONT_TITLE).color(primary_color)),
+                .child(
+                    row()
+                        .h(22.0)
+                        .px(8.0)
+                        .center()
+                        .radius(11.0)
+                        .fill(plan_bg)
+                        .child(text(plan_text).font(FONT_PLAN).color(plan_fg)),
+                ),
         );
 
     if provider.windows.is_empty() {

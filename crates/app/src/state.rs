@@ -130,6 +130,7 @@ impl UiState {
         let codex = ProviderQuota {
             provider_id: "codex".to_string(),
             display_name: "Codex".to_string(),
+            account_label: Some("de***v@gmail.com".to_string()),
             plan_label: Some("Plus 订阅".to_string()),
             source_kind: DataSourceKind::LiveLocalLog,
             primary_remaining_percent: Some(100.0 - codex_5h_used),
@@ -162,7 +163,8 @@ impl UiState {
         let antigravity = ProviderQuota {
             provider_id: "antigravity".to_string(),
             display_name: "Antigravity".to_string(),
-            plan_label: Some("订阅套餐".to_string()),
+            account_label: Some("de***v@gmail.com".to_string()),
+            plan_label: Some("AI Pro 订阅".to_string()),
             source_kind: DataSourceKind::LiveCli,
             primary_remaining_percent: Some(agy_rem),
             windows: vec![

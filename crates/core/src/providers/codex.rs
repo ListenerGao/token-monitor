@@ -10,7 +10,7 @@ use chrono::{DateTime, Duration, TimeZone, Utc};
 use serde_json::Value;
 
 use crate::model::{
-    AppConfig, DataSourceKind, ProviderQuota, QuotaWindow, UsageEvent,
+    AppConfig, DataSourceKind, ProviderQuota, QuotaWindow, UsageEvent, mask_account_label,
 };
 use crate::provider::{ProviderContext, ProviderOutput, QuotaProvider};
 
@@ -21,6 +21,7 @@ const CLI_CACHE_TTL_SECS: i64 = 180;
 #[derive(Debug, Clone)]
 struct CachedCodexCli {
     fetched_at: DateTime<Utc>,
+    account_label: Option<String>,
     plan_label: Option<String>,
     buckets: BTreeMap<String, RateLimitBucket>,
 }
@@ -97,9 +98,10 @@ impl CodexProvider {
 
         let codex_bin = Self::resolve_codex_binary(ctx.config)?;
         match invoke_codex_rate_limits_rpc(&codex_bin, ctx.now) {
-            Ok((plan_label, buckets)) if !buckets.is_empty() => {
+            Ok((account_label, plan_label, buckets)) if !buckets.is_empty() => {
                 let entry = CachedCodexCli {
                     fetched_at: ctx.now,
+                    account_label,
                     plan_label,
                     buckets,
                 };
@@ -186,39 +188,48 @@ impl QuotaProvider for CodexProvider {
 
         // Prefer live official `codex app-server` rate limits when available.
         let cli_live = self.fetch_or_use_cached_cli(ctx);
-        let (source_kind, active_buckets, plan_override, status_note) = if let Some(live) = cli_live
-        {
-            let note = Some(format!(
-                "来自 codex /usage (app-server) · 同步于 {}",
-                live.fetched_at.format("%H:%M UTC")
-            ));
-            (DataSourceKind::LiveCli, live.buckets, live.plan_label, note)
-        } else if !log_buckets.is_empty() {
-            let note = log_buckets
-                .values()
-                .map(|b| b.observed_at)
-                .max()
-                .map(|ts| format!("最近本地快照 {}", ts.format("%m-%d %H:%M UTC")));
-            (DataSourceKind::LiveLocalLog, log_buckets, None, note)
-        } else {
-            return ProviderOutput {
-                quota: ProviderQuota {
-                    provider_id: self.id().to_string(),
-                    display_name: self.display_name().to_string(),
-                    plan_label: None,
-                    source_kind: DataSourceKind::Offline,
-                    primary_remaining_percent: None,
-                    windows: Vec::new(),
-                    active_models: active_models.into_iter().collect(),
-                    today_tokens,
-                    today_requests,
-                    updated_at: ctx.now,
-                    status_note: Some("未获取到 Codex 额度（请确认已登录 codex CLI）".to_string()),
-                    error: None,
-                },
-                usage_events,
+        let (source_kind, active_buckets, account_label, plan_override, status_note) =
+            if let Some(live) = cli_live {
+                let note = Some(format!(
+                    "来自 codex /usage (app-server) · 同步于 {}",
+                    live.fetched_at.format("%H:%M UTC")
+                ));
+                (
+                    DataSourceKind::LiveCli,
+                    live.buckets,
+                    live.account_label,
+                    live.plan_label,
+                    note,
+                )
+            } else if !log_buckets.is_empty() {
+                let note = log_buckets
+                    .values()
+                    .map(|b| b.observed_at)
+                    .max()
+                    .map(|ts| format!("最近本地快照 {}", ts.format("%m-%d %H:%M UTC")));
+                (DataSourceKind::LiveLocalLog, log_buckets, None, None, note)
+            } else {
+                return ProviderOutput {
+                    quota: ProviderQuota {
+                        provider_id: self.id().to_string(),
+                        display_name: self.display_name().to_string(),
+                        account_label: None,
+                        plan_label: None,
+                        source_kind: DataSourceKind::Offline,
+                        primary_remaining_percent: None,
+                        windows: Vec::new(),
+                        active_models: active_models.into_iter().collect(),
+                        today_tokens,
+                        today_requests,
+                        updated_at: ctx.now,
+                        status_note: Some(
+                            "未获取到 Codex 额度（请确认已登录 codex CLI）".to_string(),
+                        ),
+                        error: None,
+                    },
+                    usage_events,
+                };
             };
-        };
 
         let mut plan_label = plan_override;
         let mut windows: Vec<QuotaWindow> = Vec::new();
@@ -289,6 +300,7 @@ impl QuotaProvider for CodexProvider {
             quota: ProviderQuota {
                 provider_id: self.id().to_string(),
                 display_name: self.display_name().to_string(),
+                account_label,
                 plan_label,
                 source_kind,
                 primary_remaining_percent,
@@ -305,10 +317,12 @@ impl QuotaProvider for CodexProvider {
     }
 }
 
+type CodexRpcResult = (Option<String>, Option<String>, BTreeMap<String, RateLimitBucket>);
+
 fn invoke_codex_rate_limits_rpc(
     codex_bin: &Path,
     now: DateTime<Utc>,
-) -> Result<(Option<String>, BTreeMap<String, RateLimitBucket>), String> {
+) -> Result<CodexRpcResult, String> {
     let mut child = Command::new(codex_bin)
         .arg("app-server")
         .stdin(Stdio::piped())
@@ -317,7 +331,7 @@ fn invoke_codex_rate_limits_rpc(
         .spawn()
         .map_err(|e| format!("无法启动 codex app-server: {e}"))?;
 
-    // Keep `stdin` open until the JSON-RPC response arrives; closing stdin sends EOF and
+    // Keep `stdin` open until the JSON-RPC responses arrive; closing stdin sends EOF and
     // causes `codex app-server` to exit before completing the network request.
     let mut stdin_guard = child.stdin.take();
     if let Some(stdin) = stdin_guard.as_mut() {
@@ -327,6 +341,8 @@ fn invoke_codex_rate_limits_rpc(
             r#"{"jsonrpc":"2.0","method":"initialized"}"#,
             "\n",
             r#"{"jsonrpc":"2.0","id":2,"method":"account/rateLimits/read"}"#,
+            "\n",
+            r#"{"jsonrpc":"2.0","id":3,"method":"account/read","params":{"refreshToken":false}}"#,
             "\n"
         );
         let _ = stdin.write_all(requests.as_bytes());
@@ -338,9 +354,11 @@ fn invoke_codex_rate_limits_rpc(
         .take()
         .ok_or_else(|| "无法读取 codex app-server stdout".to_string())?;
 
-    let (tx, rx) = std::sync::mpsc::channel::<Result<String, String>>();
+    let (tx, rx) = std::sync::mpsc::channel::<(i64, String)>();
     std::thread::spawn(move || {
         let reader = BufReader::new(stdout);
+        let mut saw_limits = false;
+        let mut saw_account = false;
         for line in reader.lines().take(64) {
             let Ok(line) = line else { break };
             let trimmed = line.trim();
@@ -348,26 +366,103 @@ fn invoke_codex_rate_limits_rpc(
                 continue;
             }
             if let Ok(val) = serde_json::from_str::<Value>(trimmed)
-                && val.get("id").and_then(Value::as_i64) == Some(2)
+                && let Some(id) = val.get("id").and_then(Value::as_i64)
+                && matches!(id, 2 | 3)
             {
-                let _ = tx.send(Ok(trimmed.to_string()));
-                return;
+                let _ = tx.send((id, trimmed.to_string()));
+                if id == 2 {
+                    saw_limits = true;
+                } else {
+                    saw_account = true;
+                }
+                if saw_limits && saw_account {
+                    return;
+                }
             }
         }
-        let _ = tx.send(Err("codex app-server 未返回 rateLimits 响应".to_string()));
     });
 
-    let rpc_res = rx
-        .recv_timeout(StdDuration::from_secs(15))
-        .map_err(|_| "codex app-server 响应超时".to_string())
-        .and_then(|r| r);
+    let deadline = std::time::Instant::now() + StdDuration::from_secs(15);
+    let mut raw_limits: Option<String> = None;
+    let mut raw_account: Option<String> = None;
+    loop {
+        let wait = if raw_limits.is_some() {
+            StdDuration::from_millis(1_500)
+                .min(deadline.saturating_duration_since(std::time::Instant::now()))
+        } else {
+            deadline.saturating_duration_since(std::time::Instant::now())
+        };
+        if wait.is_zero() {
+            break;
+        }
+        match rx.recv_timeout(wait) {
+            Ok((2, body)) => raw_limits = Some(body),
+            Ok((3, body)) => raw_account = Some(body),
+            Ok(_) => {}
+            Err(_) => break,
+        }
+        if raw_limits.is_some() && raw_account.is_some() {
+            break;
+        }
+    }
 
     drop(stdin_guard);
     let _ = child.kill();
     let _ = child.wait();
 
-    let raw_json = rpc_res?;
-    parse_codex_app_server_response(&raw_json, now)
+    let limits_json = raw_limits.ok_or_else(|| "codex app-server 未返回 rateLimits 响应".to_string())?;
+    let (limits_plan, buckets) = parse_codex_app_server_response(&limits_json, now)?;
+    let (account_label, account_plan) = raw_account
+        .as_deref()
+        .map(parse_codex_account_response)
+        .unwrap_or((None, None));
+    Ok((account_label, account_plan.or(limits_plan), buckets))
+}
+
+/// Parses a JSON-RPC `account/read` response from `codex app-server`, returning
+/// `(masked_account_label, formatted_plan_label)`.
+pub(crate) fn parse_codex_account_response(raw: &str) -> (Option<String>, Option<String>) {
+    let Ok(val) = serde_json::from_str::<Value>(raw) else {
+        return (None, None);
+    };
+    let Some(account) = val
+        .get("result")
+        .and_then(|r| r.get("account"))
+        .and_then(Value::as_object)
+    else {
+        return (None, None);
+    };
+
+    let acc_type = account.get("type").and_then(Value::as_str).unwrap_or("");
+    match acc_type {
+        "chatgpt" => {
+            let email_or_ws = account
+                .get("email")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .or_else(|| {
+                    account
+                        .get("workspaceName")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                });
+            let masked = email_or_ws
+                .map(mask_account_label)
+                .filter(|s| !s.is_empty());
+            let plan = account
+                .get("planType")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("unknown"))
+                .map(format_plan_label);
+            (masked, plan)
+        }
+        "apiKey" => (Some("API Key".to_string()), Some("API 按量".to_string())),
+        "amazonBedrock" => (Some("Bedrock".to_string()), None),
+        "gcp" => (Some("Vertex AI".to_string()), None),
+        _ => (None, None),
+    }
 }
 
 /// Parses a JSON-RPC `account/rateLimits/read` response from `codex app-server`.
@@ -648,10 +743,22 @@ fn bucket_display_prefix(limit_id: &str, limit_name: Option<&str>) -> String {
 
 fn format_plan_label(plan: &str) -> String {
     match plan.to_ascii_lowercase().as_str() {
+        "free" => "Free 订阅".to_string(),
+        "go" => "Go 订阅".to_string(),
         "plus" => "Plus 订阅".to_string(),
         "pro" => "Pro 订阅".to_string(),
+        "prolite" => "Pro Lite 订阅".to_string(),
+        "promax" => "Pro Max 订阅".to_string(),
         "team" => "Team 订阅".to_string(),
-        "enterprise" => "Enterprise 订阅".to_string(),
+        "business" | "self_serve_business_prolite" | "self_serve_business_usage_based" => {
+            "Business 订阅".to_string()
+        }
+        "enterprise" | "ent26" | "enterprise_cbp_automation" | "enterprise_cbp_usage_based" => {
+            "Enterprise 订阅".to_string()
+        }
+        "edu" => "Edu 订阅".to_string(),
+        "edu_plus" => "Edu Plus 订阅".to_string(),
+        "edu_pro" => "Edu Pro 订阅".to_string(),
         other => format!("{other} 订阅"),
     }
 }
@@ -676,6 +783,26 @@ mod tests {
         assert_eq!(codex.primary.as_ref().unwrap().window_minutes, Some(300));
         assert_eq!(codex.secondary.as_ref().unwrap().used_percent, 11.0);
         assert_eq!(codex.secondary.as_ref().unwrap().window_minutes, Some(10_080));
+    }
+
+    #[test]
+    fn parses_codex_account_response_and_masks_email() {
+        let chatgpt = r#"{"id":3,"result":{"account":{"type":"chatgpt","email":"hnthgys@gmail.com","planType":"plus","workspaceName":null},"requiresOpenaiAuth":true}}"#;
+        let (acc, plan) = parse_codex_account_response(chatgpt);
+        assert_eq!(acc.as_deref(), Some("hn***s@gmail.com"));
+        assert_eq!(plan.as_deref(), Some("Plus 订阅"));
+
+        let team_ws = r#"{"id":3,"result":{"account":{"type":"chatgpt","email":null,"planType":"business","workspaceName":"AcmeCorp"},"requiresOpenaiAuth":true}}"#;
+        let (acc, plan) = parse_codex_account_response(team_ws);
+        assert_eq!(acc.as_deref(), Some("Ac***p"));
+        assert_eq!(plan.as_deref(), Some("Business 订阅"));
+
+        let api_key = r#"{"id":3,"result":{"account":{"type":"apiKey"},"requiresOpenaiAuth":true}}"#;
+        let (acc, plan) = parse_codex_account_response(api_key);
+        assert_eq!(acc.as_deref(), Some("API Key"));
+        assert_eq!(plan.as_deref(), Some("API 按量"));
+
+        assert_eq!(parse_codex_account_response("not-json"), (None, None));
     }
 
     #[test]

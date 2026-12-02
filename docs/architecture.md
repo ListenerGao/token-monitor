@@ -11,7 +11,7 @@
 
 | 级别 | 枚举值 | 含义 | 当前实现 |
 | --- | --- | --- | --- |
-| L1 | `LiveCli` / `LiveApi` | 官方公开 CLI 状态命令 / RPC 或用量接口 | **Codex**：优先通过官方 `codex app-server` JSON-RPC `account/rateLimits/read` 实时获取 5 小时与周额度（零 Token 消耗、180 秒缓存）；**Antigravity**：优先调用官方 `agy --output-format json -p=/usage` 读取 Gemini 与 Claude / GPT 5 小时及周额度（180 秒缓存）；后期接入 OpenRouter / DeepSeek API |
+| L1 | `LiveCli` / `LiveApi` | 官方公开 CLI 状态命令 / RPC 或用量接口 | **Codex**：优先通过官方 `codex app-server` JSON-RPC `account/rateLimits/read` + `account/read` 实时获取 5 小时与周额度、脱敏账号与订阅套餐（零 Token 消耗、180 秒缓存）；**Antigravity**：优先通过官方 `agy --settings` 单次会话 `statusLine` JSON 载荷获取脱敏账号、订阅档位与 4 个配额窗口（不改写用户 `settings.json`，失败自动回退至 `agy --output-format json -p=/usage`，180 秒缓存）；展示与落盘均仅保留脱敏账号；后期接入 OpenRouter / DeepSeek API |
 | L2 | `LiveLocalLog` | 官方工具本地合法落盘会话日志 | **Codex** 扫描 `~/.codex/sessions/**/*.jsonl` 提取项目路径与 Token（离线时兼作额度兜底）；**Antigravity** 扫描本地 `transcript.jsonl` 统计 Token |
 | L3 | `CalibratedTracked` | 手动周期校准 + 本地会话活动追踪 | **Antigravity 离线兜底**：当 `agy` 不可用时，回退至手动校准剩余与重置时间 + 本地会话追踪 |
 | -- | `Offline` | 尚未发现本地日志或尚未完成首次校准 | 明确展示引导提示，绝不伪造百分比 |
