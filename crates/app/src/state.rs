@@ -1,11 +1,13 @@
+use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::Sender;
+use std::sync::{Arc, OnceLock};
 
 use chrono::{DateTime, Duration, Utc};
 use model_quota_core::{
     AggregationMode, AppConfig, DashboardSummary, DataSourceKind, ManualCalibration,
     ProviderQuota, QuotaSeverity, QuotaWindow,
 };
-use rune::TextEdit;
+use rune::{TextEdit, Tray};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ActiveTab {
@@ -19,7 +21,6 @@ pub enum AppCommand {
     SetAggregationMode(AggregationMode),
     ToggleNotifications,
     SaveAntigravityCalibration(ManualCalibration),
-    PopoverClosed,
 }
 
 pub struct UiState {
@@ -31,6 +32,8 @@ pub struct UiState {
     pub dark_override: Option<bool>,
     pub feedback_banner: Option<String>,
     pub tx: Option<Sender<AppCommand>>,
+    pub tray: Arc<OnceLock<Tray>>,
+    pub tray_highlighted: Arc<AtomicBool>,
 
     // Antigravity manual calibration form state.
     pub cal_remaining_input: TextEdit,
@@ -73,6 +76,8 @@ impl UiState {
             dark_override: None,
             feedback_banner: None,
             tx,
+            tray: Arc::new(OnceLock::new()),
+            tray_highlighted: Arc::new(AtomicBool::new(false)),
             cal_remaining_input: TextEdit::new(&rem_str),
             cal_reset_hours_input: TextEdit::new(&reset_str),
             cal_cycle_minutes: existing_cal.map(|c| c.cycle_minutes).unwrap_or(300),
@@ -85,6 +90,21 @@ impl UiState {
     pub fn send(&mut self, cmd: AppCommand) {
         if let Some(tx) = &self.tx {
             let _ = tx.send(cmd);
+        }
+    }
+
+    pub fn set_aggregation_mode(&mut self, mode: AggregationMode) {
+        if self.tx.is_some() {
+            // The worker publishes the mode together with its recalculated percentage.
+            self.send(AppCommand::SetAggregationMode(mode));
+        } else {
+            // Preview scenes have no worker and aggregate their fixture data locally.
+            let config = AppConfig { aggregation_mode: mode, ..AppConfig::default() };
+            self.summary = model_quota_core::aggregate_dashboard(
+                std::mem::take(&mut self.summary.providers),
+                &config,
+                self.summary.refreshed_at,
+            );
         }
     }
 
@@ -174,7 +194,17 @@ impl UiState {
                     used_percent: 0.0,
                     resets_at: None,
                     reset_elapsed: false,
-                    detail: None,
+                    detail: Some("本周期未使用 · 满额".to_string()),
+                },
+                QuotaWindow {
+                    id: "antigravity:3p-weekly".to_string(),
+                    label: "Claude / GPT · 周额度".to_string(),
+                    window_minutes: Some(10_080),
+                    remaining_percent: 100.0,
+                    used_percent: 0.0,
+                    resets_at: None,
+                    reset_elapsed: false,
+                    detail: Some("本周期未使用 · 满额".to_string()),
                 },
             ],
             active_models: vec!["gemini-4-neon-high".to_string()],

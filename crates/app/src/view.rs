@@ -5,13 +5,14 @@ use model_quota_core::{
 };
 use rune::tok::{TextStyle, motion, radius, space};
 use rune::{
-    Color, Cx, El, ScrollSpec, SystemMaterial, TextEdit, Tx, col, el, oklch, row, text, text_input,
+    Color, Cx, El, Pixels, ScrollSpec, SystemMaterial, TextEdit, Tx, col, el, memo, oklch, row,
+    text, text_input,
 };
 
 use crate::state::{ActiveTab, AppCommand, UiState};
 
-const FONT_HEADLINE: TextStyle = TextStyle::new(28.0, 700.0).features("'tnum' 1");
-const FONT_TITLE: TextStyle = TextStyle::new(14.5, 600.0);
+const FONT_HEADLINE: TextStyle = TextStyle::new(35.0, 650.0).features("'tnum' 1");
+const FONT_TITLE: TextStyle = TextStyle::new(15.0, 650.0);
 const FONT_LABEL: TextStyle = TextStyle::new(13.0, 500.0);
 const FONT_BODY: TextStyle = TextStyle::new(12.5, 400.0);
 const FONT_CAPTION: TextStyle = TextStyle::new(11.5, 400.0).features("'tnum' 1");
@@ -33,47 +34,50 @@ struct Palette {
     accent_bg: Color,
     badge_live_bg: Color,
     badge_cal_bg: Color,
+    on_accent: Color,
     hover: Color,
 }
 
 fn palette(dark: bool) -> Palette {
     if dark {
         Palette {
-            surface: oklch(0.18, 0.008, 260.0),
-            card: oklch(0.225, 0.01, 260.0),
-            card_border: oklch(0.30, 0.012, 260.0),
-            subtle_bg: oklch(0.26, 0.01, 260.0),
+            surface: oklch(0.225, 0.010, 155.0),
+            card: oklch(0.274, 0.010, 155.0),
+            card_border: oklch(0.355, 0.012, 150.0),
+            subtle_bg: oklch(0.335, 0.012, 150.0),
             text: oklch(0.95, 0.004, 260.0),
             text_secondary: oklch(0.75, 0.01, 260.0),
-            text_muted: oklch(0.58, 0.01, 260.0),
-            bar_track: oklch(0.29, 0.01, 260.0),
-            green: oklch(0.73, 0.16, 152.0),
+            text_muted: oklch(0.70, 0.014, 220.0),
+            bar_track: oklch(0.34, 0.015, 220.0),
+            green: oklch(0.80, 0.12, 177.0),
             amber: oklch(0.78, 0.16, 75.0),
             red: oklch(0.66, 0.21, 25.0),
-            accent: oklch(0.72, 0.15, 250.0),
-            accent_bg: oklch(0.28, 0.06, 250.0),
-            badge_live_bg: oklch(0.27, 0.06, 152.0),
+            accent: oklch(0.83, 0.105, 177.0),
+            accent_bg: oklch(0.32, 0.045, 177.0),
+            badge_live_bg: oklch(0.30, 0.034, 177.0),
             badge_cal_bg: oklch(0.29, 0.06, 75.0),
-            hover: oklch(0.31, 0.012, 260.0),
+            on_accent: oklch(0.22, 0.03, 177.0),
+            hover: oklch(0.39, 0.014, 150.0),
         }
     } else {
         Palette {
-            surface: oklch(0.965, 0.004, 260.0),
-            card: oklch(0.995, 0.002, 260.0),
-            card_border: oklch(0.89, 0.008, 260.0),
-            subtle_bg: oklch(0.93, 0.006, 260.0),
+            surface: oklch(0.962, 0.012, 95.0),
+            card: oklch(0.995, 0.003, 95.0),
+            card_border: oklch(0.885, 0.011, 105.0),
+            subtle_bg: oklch(0.904, 0.014, 128.0),
             text: oklch(0.18, 0.01, 260.0),
             text_secondary: oklch(0.42, 0.012, 260.0),
-            text_muted: oklch(0.55, 0.01, 260.0),
-            bar_track: oklch(0.90, 0.008, 260.0),
-            green: oklch(0.56, 0.16, 152.0),
-            amber: oklch(0.62, 0.16, 70.0),
+            text_muted: oklch(0.48, 0.014, 220.0),
+            bar_track: oklch(0.908, 0.010, 128.0),
+            green: oklch(0.48, 0.09, 176.0),
+            amber: oklch(0.51, 0.125, 65.0),
             red: oklch(0.56, 0.21, 25.0),
-            accent: oklch(0.52, 0.17, 252.0),
-            accent_bg: oklch(0.92, 0.04, 252.0),
-            badge_live_bg: oklch(0.92, 0.05, 152.0),
+            accent: oklch(0.44, 0.08, 177.0),
+            accent_bg: oklch(0.91, 0.045, 177.0),
+            badge_live_bg: oklch(0.93, 0.032, 177.0),
             badge_cal_bg: oklch(0.93, 0.05, 75.0),
-            hover: oklch(0.89, 0.01, 260.0),
+            on_accent: oklch(0.99, 0.002, 177.0),
+            hover: oklch(0.86, 0.018, 128.0),
         }
     }
 }
@@ -85,15 +89,6 @@ fn color_for_percent(pct: f64, p: &Palette) -> Color {
         p.amber
     } else {
         p.green
-    }
-}
-
-fn color_for_severity(sev: QuotaSeverity, p: &Palette) -> Color {
-    match sev {
-        QuotaSeverity::Critical => p.red,
-        QuotaSeverity::Warning => p.amber,
-        QuotaSeverity::Normal => p.green,
-        QuotaSeverity::Unknown => p.text_muted,
     }
 }
 
@@ -115,6 +110,12 @@ pub fn view(s: &UiState, cx: &mut Cx<UiState>) -> El {
         .system_material(SystemMaterial::Popover)
         .fill(p.surface)
         .border(1.0, p.card_border)
+        // AppKit replaces a material node's own fill. Paint the tint above its native blur.
+        .child(
+            el().pin(Some(1.0), Some(1.0), Some(1.0), Some(1.0))
+                .radius(13.0)
+                .fill(p.surface.alpha(0.90)),
+        )
         .child(header_bar(s, &p))
         .child(
             col()
@@ -132,102 +133,154 @@ pub fn view(s: &UiState, cx: &mut Cx<UiState>) -> El {
 }
 
 fn header_bar(s: &UiState, p: &Palette) -> El {
-    let headline = s.summary.menu_bar_title();
-    let headline_color = color_for_severity(s.summary.severity, p);
-    let mode_text = format!("{} ▾", s.summary.aggregation_mode.label());
-    let tab_btn_label = match s.active_tab {
-        ActiveTab::Overview => "校准 / 设置",
-        ActiveTab::Settings => "返回看板",
-    };
-
-    col()
+    let settings = s.active_tab == ActiveTab::Settings;
+    row()
         .key("header")
         .w_full()
         .px(16.0)
-        .pt(space::S3)
-        .pb(space::S3)
-        .gap(space::S2)
+        .py(10.0)
+        .center_y()
+        .gap(8.0)
         .border_sides([0.0, 0.0, 1.0, 0.0], p.card_border)
+        .child(text("QuotaPulse").font(FONT_TITLE).color(p.text))
         .child(
-            row()
-                .key("header-top")
-                .w_full()
-                .center_y()
-                .gap(space::S2)
+            text(if settings { "设置" } else { "额度脉搏" })
+                .grow(1.0)
+                .font(FONT_CAPTION)
+                .color(p.text_muted),
+        )
+        .child(action_pill(
+            "btn-refresh",
+            if s.is_refreshing {
+                "刷新中"
+            } else {
+                "刷新"
+            },
+            p,
+            |s, _| {
+                s.is_refreshing = true;
+                s.send(AppCommand::RefreshNow);
+            },
+        ))
+        .child(action_pill(
+            "btn-tab",
+            if settings { "返回看板" } else { "设置" },
+            p,
+            |s, _| {
+                s.feedback_banner = None;
+                s.active_tab = match s.active_tab {
+                    ActiveTab::Overview => ActiveTab::Settings,
+                    ActiveTab::Settings => ActiveTab::Overview,
+                };
+            },
+        ))
+}
+
+fn summary_card(s: &UiState) -> El {
+    let percent = s.summary.headline_percent;
+    let ink = match s.summary.severity {
+        QuotaSeverity::Critical => [255, 126, 115],
+        QuotaSeverity::Warning => [255, 197, 110],
+        _ => [115, 239, 201],
+    };
+    let white = oklch(0.98, 0.009, 170.0);
+    let muted = oklch(0.81, 0.029, 175.0);
+    let summary = &s.summary;
+    let requests: u64 = summary.providers.iter().map(|pr| pr.today_requests).sum();
+    let tokens: u64 = summary.providers.iter().map(|pr| pr.today_tokens).sum();
+    let metric = |label, value: String| {
+        row()
+            .w_full()
+            .center_y()
+            .gap(8.0)
+            .child(text(label).grow(1.0).font(FONT_BADGE).color(muted))
+            .child(text(value).font(FONT_LABEL).color(white))
+    };
+    row()
+        .key("summary-card")
+        .w_full()
+        .px(12.0)
+        .py(10.0)
+        .gap(8.0)
+        .center_y()
+        .radius(radius::LG)
+        .gradient(oklch(0.34, 0.052, 186.0), oklch(0.255, 0.035, 202.0))
+        .child(memo(
+            "summary-dial",
+            (percent.map(f64::to_bits), ink),
+            || {
+                let pixels = Pixels::new();
+                pixels.set(
+                    128,
+                    128,
+                    crate::gauge::render(128, percent, ink, [244, 255, 251], 0.27),
+                );
+                el().size(63.0, 63.0).pixels(&pixels)
+            },
+        ))
+        .child(
+            col()
+                .grow(1.0)
+                .gap(1.0)
                 .child(
-                    col()
-                        .key("header-title-col")
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .gap(2.0)
-                        .child(
-                            text("QuotaPulse · 额度脉搏")
-                                .key("app-title")
-                                .font(FONT_CAPTION)
-                                .color(p.text_secondary),
-                        )
-                        .child(
-                            row()
-                                .key("headline-row")
-                                .center_y()
-                                .gap(space::S2)
-                                .child(
-                                    text(headline)
-                                        .key("headline-pct")
-                                        .font(FONT_HEADLINE)
-                                        .color(headline_color),
-                                )
-                                .child(
-                                    row()
-                                        .key("mode-pill")
-                                        .role("button")
-                                        .label("切换汇总口径")
-                                        .h(22.0)
-                                        .px(8.0)
-                                        .center()
-                                        .radius(11.0)
-                                        .fill(p.subtle_bg)
-                                        .hover(p.hover)
-                                        .on_press(|s: &mut UiState| {
-                                            let next = s.summary.aggregation_mode.toggle();
-                                            s.summary.aggregation_mode = next;
-                                            s.send(AppCommand::SetAggregationMode(next));
-                                        })
-                                        .child(
-                                            text(mode_text)
-                                                .font(FONT_BADGE)
-                                                .color(p.text_secondary),
-                                        ),
-                                ),
-                        ),
+                    text(summary.menu_bar_title())
+                        .key("headline-pct")
+                        .font(FONT_HEADLINE)
+                        .color(white),
                 )
                 .child(
                     row()
-                        .key("header-actions")
-                        .center_y()
-                        .gap(6.0)
-                        .child(action_pill(
-                            "btn-refresh",
-                            if s.is_refreshing { "刷新中" } else { "刷新" },
-                            p,
-                            |s, _| {
-                                s.is_refreshing = true;
-                                s.send(AppCommand::RefreshNow);
-                            },
-                        ))
-                        .child(action_pill("btn-tab", tab_btn_label, p, |s, _| {
-                            s.feedback_banner = None;
-                            s.active_tab = match s.active_tab {
-                                ActiveTab::Overview => ActiveTab::Settings,
-                                ActiveTab::Settings => ActiveTab::Overview,
-                            };
-                        })),
+                        .key("mode-pill")
+                        .role("button")
+                        .label("切换汇总口径")
+                        .w(84.0)
+                        .h(23.0)
+                        .px(7.0)
+                        .center()
+                        .radius(6.0)
+                        .fill(oklch(0.37, 0.041, 185.0))
+                        .hover(oklch(0.42, 0.045, 185.0))
+                        .on_press(|s: &mut UiState| {
+                            s.set_aggregation_mode(s.summary.aggregation_mode.toggle());
+                        })
+                        .child(
+                            text(format!("{} ⇄", summary.aggregation_mode.label()))
+                                .font(FONT_CAPTION)
+                                .color(white),
+                        ),
                 ),
+        )
+        .child(
+            col()
+                .w(115.0)
+                .pl(10.0)
+                .gap(8.0)
+                .border_sides([0.0, 0.0, 0.0, 1.0], oklch(0.48, 0.031, 180.0))
+                .child(metric(
+                    "今日请求",
+                    if summary.providers.is_empty() {
+                        "--".into()
+                    } else {
+                        requests.to_string()
+                    },
+                ))
+                .child(metric(
+                    "今日 Token",
+                    if summary.providers.is_empty() {
+                        "--".into()
+                    } else {
+                        format_tokens(tokens)
+                    },
+                )),
         )
 }
 
 fn overview_body(s: &UiState, p: &Palette) -> El {
-    let mut stack = col().key("overview-list").w_full().gap(space::S3);
+    let mut stack = col()
+        .key("overview-list")
+        .w_full()
+        .gap(space::S3)
+        .child(summary_card(s));
 
     if s.summary.providers.is_empty() {
         stack = stack.child(
@@ -240,13 +293,9 @@ fn overview_body(s: &UiState, p: &Palette) -> El {
                 .fill(p.card)
                 .border(1.0, p.card_border)
                 .gap(6.0)
+                .child(text("正在读取额度…").font(FONT_LABEL).color(p.text))
                 .child(
-                    text("正在扫描本地模型会话...")
-                        .font(FONT_LABEL)
-                        .color(p.text),
-                )
-                .child(
-                    text("将自动读取 Codex 与 Antigravity 的本地会话记录")
+                    text("首次同步后，这里会显示各模型的额度和重置时间。")
                         .font(FONT_CAPTION)
                         .color(p.text_secondary),
                 ),
@@ -257,42 +306,6 @@ fn overview_body(s: &UiState, p: &Palette) -> El {
     for provider in &s.summary.providers {
         stack = stack.child(provider_card(provider, s, p));
     }
-
-    let total_today_tokens: u64 = s.summary.providers.iter().map(|pr| pr.today_tokens).sum();
-    let total_today_reqs: u64 = s.summary.providers.iter().map(|pr| pr.today_requests).sum();
-    stack = stack.child(
-        row()
-            .key("review-hook-card")
-            .w_full()
-            .px(space::S3)
-            .py(10.0)
-            .radius(radius::MD)
-            .fill(p.subtle_bg)
-            .border(1.0, p.card_border)
-            .center_y()
-            .gap(space::S2)
-            .child(
-                col()
-                    .grow(1.0)
-                    .min_w(0.0)
-                    .gap(2.0)
-                    .child(
-                        text("按天 / 按项目复盘（口子已预留）")
-                            .font(FONT_CAPTION)
-                            .color(p.text_secondary),
-                    )
-                    .child(
-                        text(format!(
-                            "今日已入库 {} 次请求 · {} tokens",
-                            total_today_reqs,
-                            format_tokens(total_today_tokens)
-                        ))
-                        .font(FONT_BADGE)
-                        .color(p.text_muted),
-                    ),
-            )
-            .child(text("SQLite 已同步").font(FONT_BADGE).color(p.accent)),
-    );
 
     stack
 }
@@ -323,12 +336,12 @@ fn provider_card(provider: &ProviderQuota, s: &UiState, p: &Palette) -> El {
     let mut card = col()
         .key(format!("card-{}", provider.provider_id))
         .w_full()
-        .px(space::S3)
-        .py(space::S3)
+        .px(14.0)
+        .py(14.0)
         .radius(radius::LG)
         .fill(p.card)
         .border(1.0, p.card_border)
-        .gap(10.0)
+        .gap(12.0)
         .child(
             row()
                 .key(format!("card-head-{}", provider.provider_id))
@@ -393,7 +406,7 @@ fn provider_card(provider: &ProviderQuota, s: &UiState, p: &Palette) -> El {
                             s.active_tab = ActiveTab::Settings;
                         })
                         .child(
-                            text("立即校准 Antigravity 剩余与重置时间")
+                            text("手动校准 Antigravity")
                                 .font(FONT_CAPTION)
                                 .color(p.accent),
                         )
@@ -443,7 +456,7 @@ fn provider_card(provider: &ProviderQuota, s: &UiState, p: &Palette) -> El {
             )
             .child(
                 text(format!(
-                    "今日 {} 次 · {}",
+                    "{} 次 · {} tokens",
                     provider.today_requests,
                     format_tokens(provider.today_tokens)
                 ))
@@ -461,7 +474,12 @@ fn window_row(win: &QuotaWindow, s: &UiState, p: &Palette) -> El {
     let countdown = if win.reset_elapsed {
         "已重置".to_string()
     } else if win.resets_at.is_none() {
-        "满额未使用".to_string()
+        if rem >= 100.0 {
+            "满额未使用"
+        } else {
+            "重置时间未知"
+        }
+        .to_string()
     } else {
         format!("{} 后重置", format_countdown(win.resets_at, s.now))
     };
@@ -469,7 +487,7 @@ fn window_row(win: &QuotaWindow, s: &UiState, p: &Palette) -> El {
     let mut block = col()
         .key(format!("win-{}", win.id))
         .w_full()
-        .gap(5.0)
+        .gap(6.0)
         .child(
             row()
                 .w_full()
@@ -482,19 +500,20 @@ fn window_row(win: &QuotaWindow, s: &UiState, p: &Palette) -> El {
                         .font(FONT_CAPTION)
                         .color(p.text_secondary),
                 )
+                .child(text(countdown).font(FONT_CAPTION).color(p.text_muted))
                 .child(
-                    text(format!("剩 {:.0}%", rem.round()))
-                        .font(FONT_CAPTION)
-                        .color(bar_color),
-                )
-                .child(text("·").font(FONT_CAPTION).color(p.text_muted))
-                .child(text(countdown).font(FONT_CAPTION).color(p.text_muted)),
+                    row().w(36.0).justify_end().child(
+                        text(format!("{:.0}%", rem.round()))
+                            .font(FONT_LABEL)
+                            .color(bar_color),
+                    ),
+                ),
         )
         .child(
             row()
                 .key(format!("track-{}", win.id))
                 .w_full()
-                .h(7.0)
+                .h(4.0)
                 .radius(4.0)
                 .fill(p.bar_track)
                 .child(
@@ -508,7 +527,13 @@ fn window_row(win: &QuotaWindow, s: &UiState, p: &Palette) -> El {
         );
 
     if let Some(detail) = &win.detail {
-        block = block.child(text(detail.clone()).font(FONT_BADGE).color(p.text_muted));
+        block = block.child(
+            text(detail.clone())
+                .w_full()
+                .wrap()
+                .font(FONT_BADGE)
+                .color(p.text_muted),
+        );
     }
 
     block
@@ -546,13 +571,9 @@ fn settings_body(s: &UiState, p: &Palette) -> El {
             .fill(p.card)
             .border(1.0, p.card_border)
             .gap(10.0)
+            .child(text("Antigravity 手动校准").font(FONT_TITLE).color(p.text))
             .child(
-                text("Antigravity 手动校准")
-                    .font(FONT_TITLE)
-                    .color(p.text),
-            )
-            .child(
-                text("默认自动读取 agy /usage 官方实时额度；若离线或暂不可用，可在此手动校准作为兜底。")
+                text("优先使用官方 CLI 额度。离线时，看板会使用这里的校准值。")
                     .w_full()
                     .wrap()
                     .font(FONT_BADGE)
@@ -562,7 +583,7 @@ fn settings_body(s: &UiState, p: &Palette) -> El {
                 col()
                     .gap(5.0)
                     .child(
-                        text("当前剩余百分比 (%)")
+                        text("当前剩余额度（%）")
                             .font(FONT_CAPTION)
                             .color(p.text_secondary),
                     )
@@ -633,11 +654,7 @@ fn settings_body(s: &UiState, p: &Palette) -> El {
             .child(
                 col()
                     .gap(5.0)
-                    .child(
-                        text("重置周期（到期自动滚转）")
-                            .font(FONT_CAPTION)
-                            .color(p.text_secondary),
-                    )
+                    .child(text("重置周期").font(FONT_CAPTION).color(p.text_secondary))
                     .child(
                         row()
                             .w_full()
@@ -655,8 +672,8 @@ fn settings_body(s: &UiState, p: &Palette) -> El {
                     .h(32.0)
                     .center()
                     .radius(radius::MD)
-                    .fill(p.accent_bg)
-                    .hover(p.hover)
+                    .fill(p.accent)
+                    .hover(p.green)
                     .on_press(|s: &mut UiState| match s.build_calibration_from_form() {
                         Ok(cal) => {
                             s.send(AppCommand::SaveAntigravityCalibration(cal));
@@ -667,11 +684,7 @@ fn settings_body(s: &UiState, p: &Palette) -> El {
                             s.feedback_banner = Some(err);
                         }
                     })
-                    .child(
-                        text("保存校准并立即生效")
-                            .font(FONT_LABEL)
-                            .color(p.accent),
-                    ),
+                    .child(text("保存校准").font(FONT_LABEL).color(p.on_accent)),
             ),
     );
 
@@ -686,14 +699,14 @@ fn settings_body(s: &UiState, p: &Palette) -> El {
             .fill(p.card)
             .border(1.0, p.card_border)
             .gap(10.0)
-            .child(text("看板与提醒设置").font(FONT_TITLE).color(p.text))
+            .child(text("菜单栏与通知").font(FONT_TITLE).color(p.text))
             .child(
                 row()
                     .w_full()
                     .center_y()
                     .gap(6.0)
                     .child(
-                        text("菜单栏总量口径")
+                        text("汇总方式")
                             .grow(1.0)
                             .font(FONT_CAPTION)
                             .color(p.text_secondary),
@@ -717,7 +730,7 @@ fn settings_body(s: &UiState, p: &Palette) -> El {
                     .center_y()
                     .gap(6.0)
                     .child(
-                        text("低额度系统通知 (20% / 5%)")
+                        text("低额度通知（20% / 5%）")
                             .grow(1.0)
                             .font(FONT_CAPTION)
                             .color(p.text_secondary),
@@ -747,11 +760,13 @@ fn settings_body(s: &UiState, p: &Palette) -> El {
                                     "已关闭"
                                 })
                                 .font(FONT_BADGE)
-                                .color(if s.notifications_enabled {
-                                    p.green
-                                } else {
-                                    p.text_muted
-                                }),
+                                .color(
+                                    if s.notifications_enabled {
+                                        p.green
+                                    } else {
+                                        p.text_muted
+                                    },
+                                ),
                             ),
                     ),
             ),
@@ -762,7 +777,11 @@ fn settings_body(s: &UiState, p: &Palette) -> El {
 
 fn footer_bar(s: &UiState, p: &Palette) -> El {
     let local_time = s.summary.refreshed_at.with_timezone(&Local);
-    let refreshed_label = format!("更新于 {}", local_time.format("%H:%M:%S"));
+    let refreshed_label = if s.summary.providers.is_empty() {
+        "等待首次同步".to_string()
+    } else {
+        format!("上次更新 {}", local_time.format("%H:%M:%S"))
+    };
     row()
         .key("footer")
         .w_full()
@@ -791,14 +810,15 @@ fn action_pill(
     p: &Palette,
     on_press: impl Fn(&mut UiState, &mut Tx) + 'static,
 ) -> El {
+    const HEIGHT: f32 = 24.0;
     row()
         .key(key)
         .role("button")
         .label(label)
-        .h(24.0)
+        .h(HEIGHT)
         .px(10.0)
         .center()
-        .radius(radius::MD)
+        .radius(HEIGHT / 2.0)
         .fill(p.subtle_bg)
         .hover(p.hover)
         .on_press_tx(on_press)
@@ -858,12 +878,7 @@ fn cycle_btn(label: &'static str, mins: u32, current: u32, p: &Palette) -> El {
         }))
 }
 
-fn mode_choice_btn(
-    label: &'static str,
-    mode: AggregationMode,
-    selected: bool,
-    p: &Palette,
-) -> El {
+fn mode_choice_btn(label: &'static str, mode: AggregationMode, selected: bool, p: &Palette) -> El {
     row()
         .key(format!("mode-{mode:?}"))
         .role("button")
@@ -874,8 +889,7 @@ fn mode_choice_btn(
         .fill(if selected { p.accent_bg } else { p.subtle_bg })
         .hover(p.hover)
         .on_press(move |s: &mut UiState| {
-            s.summary.aggregation_mode = mode;
-            s.send(AppCommand::SetAggregationMode(mode));
+            s.set_aggregation_mode(mode);
         })
         .child(text(label).font(FONT_BADGE).color(if selected {
             p.accent

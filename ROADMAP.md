@@ -22,6 +22,10 @@ MVP 第一版已交付验收（Codex + Antigravity 订阅套餐 + macOS 菜单�
 
 ## 最近完成
 
+- 2026-12-02 11:46：修复点击菜单栏图标展开弹窗时高亮色闪灭一下的问题。新增 macOS `kCFRunLoopBeforeWaiting`（优先级 `-1`）一次性观察者与期望高亮状态保护，在 CoreAnimation 画面提交前补回按压态，并重装启动 `/Applications/QuotaPulse.app`。
+- 2026-12-01 17:22：修复弹窗失焦收起后菜单栏按钮仍高亮的问题，窗口回调同步更新按钮和右键菜单，已替换并启动系统安装版。
+- 2026-12-01 17:14：完成 380 × 650 pt 菜单栏弹窗的失焦收起与重新展开验收，README 已配浅色与深色总览图。
+- 2026-12-01 01:02：重排 QuotaPulse 总览与校准页，顶部仪表集中显示剩余额度、今日请求与 Token 用量。应用图标与菜单栏采用同一仪表造型，已生成项目内 Release 应用包。
 - 2026-12-01 00:17：Codex 升级为直连官方 `codex app-server` JSON-RPC `account/rateLimits/read` 实时获取 5 小时与周额度（零 Token 消耗，离线自动回退本地会话日志），Codex 与 Antigravity 均实现官方 CLI 实时采集并重装至 `/Applications/QuotaPulse.app`
 - 2026-12-01 00:07：Antigravity 升级为直连官方 `agy --output-format json -p=/usage` 实时读取 Gemini 与 Claude / GPT 5 小时及周额度（保留手动校准兜底），优化启动首屏两段式异步刷新并重装至 `/Applications/QuotaPulse.app`
 - 2026-11-30 23:57：完成品牌命名 **QuotaPulse**（中文显示名「额度脉搏」）、生成标准 macOS 圆角矩形 `assets/AppIcon.icns` 图标，打包并安装至 `/Applications/QuotaPulse.app`
@@ -29,6 +33,12 @@ MVP 第一版已交付验收（Codex + Antigravity 订阅套餐 + macOS 菜单�
 
 ## 最近验证
 
+- 2026-12-02 11:46：原生菜单栏按钮回归测试 `./scripts/tests/tray-highlight.sh` 先复现帧边界闪灭（exit 6），修复后 `healthy` 与 `storage-unavailable` 两组场景全部通过（exit 0）；`cargo test --workspace --locked` 14/14 全部通过（0 警告）；已重装 `/Applications/QuotaPulse.app`（PID 23608），签名校验通过且与 `dist/QuotaPulse.app` 二进制一致，桌面实点确认无闪烁。
+- 2026-12-01 17:22：macOS 原生按钮回归测试在本地数据库不可用时复现旧版高亮残留。修复后，临时数据库可用和不可用两组测试均通过，核对了初始收起、按钮展开、外部窗口取得焦点、再次展开和按钮收起五个状态。安装包通过签名校验，系统安装版与项目包可执行文件一致。
+- 2026-12-01 17:14：Rune 虚拟桌面中，点击校准预设后显示 60%，点击面板外后窗口消失。macOS 实机上，项目 Release 包在另一个窗口获得焦点后收起并保持运行。测试构建随后调用菜单栏按钮使用的处理函数，同一进程重新显示面板。终端缺少模拟点击权限，未覆盖鼠标点击系统菜单栏图标的完整路径。系统安装版与项目 Release 包的构建 UUID 不同。
+- 2026-12-01 01:26：默认弹窗加高到 680 pt。按本机最新快照的窗口数与备注行渲染，浅色、深色和预警首屏均完整显示 Codex 两行、Antigravity 四行与卡片底部。已替换安装版，系统报告可见窗口为 380 × 680 pt。
+- 2026-12-01 01:11：更新弹窗底色与操作按钮圆角，通过浅色、深色、预警与校准页截图核对。已替换并展开系统安装版，窗口为 380 × 590 pt；实机截图受屏幕录制权限限制。
+- 2026-12-01 01:02：Rune 渲染核对浅色、深色、低额度、空数据与校准页。模拟点击验证校准预设、通知开关，以及平均 76% 切至最低 70%。仪表边界测试和本地应用包签名校验通过，ICNS 可解出十种规格。验证范围为项目构建，系统菜单栏外观未做桌面实测。
 - 2026-12-01 00:17：双官方 CLI 实时采集与重装验收，`cargo test --workspace` 13/13 通过，`--probe` 实测 Codex（`live_cli`：5h 100% / 周 89%）与 Antigravity（`live_cli`：Gemini 5h 55% / 周 88%，Claude/GPT 满额未使用，菜单栏均值 72%）全部直连成功，已重装并拉起 `/Applications/QuotaPulse.app`（PID 37936）
 - 2026-12-01 00:07：Antigravity 官方 CLI 实时采集与重装验证，`cargo test --workspace` 12/12 通过，`--probe` 成功实时读取 Codex（90%）与 Antigravity（Gemini 5h 60% / 周 88%，Claude/GPT 满额未使用，菜单栏均值 75%），无头截图自检通过并已重装启动 `/Applications/QuotaPulse.app`（PID 10650）
 - 2026-11-30 23:57：安装版实机启动验证，`./scripts/bundle-macos.sh --install` 成功写入 `/Applications/QuotaPulse.app`（含 1.5 MB `AppIcon.icns` 与 `zh_CN`/`en` 本地化名称），`open /Applications/QuotaPulse.app --args --open` 常驻运行（PID 84205）

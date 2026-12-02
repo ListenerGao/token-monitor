@@ -2,9 +2,11 @@
 
 基于 Rust 与 [Rune](https://github.com/anomalyco/rune) 构建的 macOS 菜单栏 AI 模型额度看板：常驻顶部菜单栏一眼查看剩余总量，点击展开弹窗查看不同模型的剩余额度进度与重置倒计时。
 
+![QuotaPulse 菜单栏看板的浅色与深色外观，示例数据](assets/popover-preview.png)
+
 ## 核心功能
 
-- **菜单栏常驻展示**：无 Dock 图标运行，顶部菜单栏实时展示各模型平均剩余百分比（支持在面板中切换为「最低剩余 %」），点击图标展开毛玻璃看板，右键唤出快捷菜单。
+- **菜单栏常驻展示**：无 Dock 图标运行，顶部菜单栏实时展示各模型平均剩余百分比（支持在面板中切换为「最低剩余 %」），点击图标展开毛玻璃看板，点击桌面或其他窗口即可收起，再次点击菜单栏图标可重新展开。右键唤出快捷菜单。
 - **Codex 订阅实时采集**：优先通过官方 `codex app-server` 的 `account/rateLimits/read` 接口实时拉取 5 小时 / 周窗口剩余百分比与精确重置倒计时（零 Token 消耗，带 180 秒缓存），离线时自动回退至 `~/.codex/sessions` 本地会话日志，并持续记录项目目录与 Token 用量。
 - **Antigravity 订阅实时采集**：直接调用官方 `agy --output-format json -p=/usage` 获取 Gemini 与 Claude / GPT 两组模型的 5 小时 / 周额度与精确重置倒计时（带 180 秒缓存避免频繁拉起），并叠加本地会话 Token 追踪；离线时可回退至手动校准。
 - **多模型与复盘预留**：通过 `QuotaProvider` Trait 可插拔接入更多模型；本地 SQLite 同步落盘 `quota_snapshots` 与 `usage_events`，为后期按天 / 按项目的 Token 与费用复盘预留数据结构。
