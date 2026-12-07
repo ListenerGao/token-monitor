@@ -155,9 +155,9 @@ fn main() {
                     "refresh" => {
                         let _ = tray_cmd_tx.send(AppCommand::RefreshNow);
                     }
-                    "mode_avg" => {
+                    "mode_tokens" => {
                         let _ = tray_cmd_tx
-                            .send(AppCommand::SetAggregationMode(AggregationMode::Average));
+                            .send(AppCommand::SetAggregationMode(AggregationMode::TodayTokens));
                     }
                     "mode_min" => {
                         let _ = tray_cmd_tx
@@ -170,12 +170,8 @@ fn main() {
             }) {
                 Ok(tray) => {
                     let title = s.summary.menu_bar_title();
-                    tray.set_title(title.clone());
-                    tray.set_tooltip(format!(
-                        "Token Monitor · {} {}",
-                        s.summary.aggregation_mode.label(),
-                        title
-                    ));
+                    tray.set_title(title);
+                    tray.set_tooltip(s.summary.menu_bar_tooltip());
                     s.tray_highlighted.store(start_open, Ordering::Relaxed);
                     tray.set_highlighted(start_open);
                     let _ = s.tray.set(tray);
@@ -346,13 +342,9 @@ fn publish_summary(
     handle.update(move |s, _| {
         if let Some(tray) = s.tray.get() {
             let title = summary.menu_bar_title();
-            tray.set_title(title.clone());
+            tray.set_title(title);
             let _ = tray.set_icon(build_tray_icon(summary.headline_percent, summary.severity));
-            tray.set_tooltip(format!(
-                "Token Monitor · {} {}",
-                summary.aggregation_mode.label(),
-                title
-            ));
+            tray.set_tooltip(summary.menu_bar_tooltip());
             if s.summary.aggregation_mode != summary.aggregation_mode {
                 tray.set_menu(build_tray_menu(summary.aggregation_mode, app.is_visible()));
             }
@@ -380,13 +372,13 @@ fn build_tray_menu(mode: AggregationMode, is_open: bool) -> Vec<TrayItem> {
         TrayItem::action("refresh", "立即刷新"),
         TrayItem::Separator,
         TrayItem::check(
-            "mode_avg",
-            "菜单栏：各模型平均剩余 %",
-            mode == AggregationMode::Average,
+            "mode_tokens",
+            "菜单栏：今日 Token 用量",
+            mode == AggregationMode::TodayTokens,
         ),
         TrayItem::check(
             "mode_min",
-            "菜单栏：最紧张模型最低剩余 %",
+            "菜单栏：最紧迫剩余 %",
             mode == AggregationMode::Minimum,
         ),
         TrayItem::Separator,

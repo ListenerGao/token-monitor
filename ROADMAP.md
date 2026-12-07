@@ -22,6 +22,7 @@ MVP 第一版已交付验收（Codex + Antigravity 订阅套餐 + macOS 菜单�
 
 ## 最近完成
 
+- 2026-12-06 23:26：顶部总览卡片升级为「今日用量主卡」（大号今日总 Token + 额度健康胶囊 + 今日请求与最近重置倒计时），彻底移除跨平台「平均剩余」伪指标；核心聚合与菜单栏改为追踪最紧迫瓶颈并提供「今日 Token / 最紧迫剩余 %」双显示口径（自动兼容旧版 `average` 配置），已刷新 README 双栏预览图并重装启动 `/Applications/Token Monitor.app`。
 - 2026-12-07 14:50：项目名与应用名统一更名为 **token-monitor** / **Token Monitor**（Cargo 包名 `token-monitor-core` / `token-monitor-app`、Bundle ID `com.listenergao.token-monitor`、安装包 `/Applications/Token Monitor.app`），新增旧版数据目录 `model-quota-dashboard` -> `token-monitor` 启动自动平滑迁移，刷新 README 双栏预览图并同步全部文档。
 - 2026-12-07 14:37：过滤卡片底部 `MODEL_PLACEHOLDER_*` 内部占位名与 `*-unknown` 兜底值，并将 Codex 与 Antigravity 的活跃模型展示改为按使用次数与最近使用时间降序排列（用量统计不受影响），已重装启动 `/Applications/QuotaPulse.app`。
 - 2026-12-02 15:00：卡片头部改为在标题右侧展示脱敏账号胶囊、右上角展示订阅套餐类型胶囊。Codex 通过 `codex app-server` `account/read` 实时获取脱敏邮箱与完整套餐档位；Antigravity 优先通过官方 `agy --settings` 单次会话 `statusLine` JSON 载荷获取脱敏邮箱、精简套餐名（如 `AI Pro 订阅`）与 4 个配额窗口（失败自动回退 `agy -p=/usage`）。已刷新 README 双栏预览图并重装启动 `/Applications/QuotaPulse.app`。
@@ -36,6 +37,7 @@ MVP 第一版已交付验收（Codex + Antigravity 订阅套餐 + macOS 菜单�
 
 ## 最近验证
 
+- 2026-12-06 23:26：今日用量主卡与最紧迫口径全链路验收，`cargo test --workspace --offline --locked` 20/20 通过（0 警告，覆盖不均衡瓶颈识别、最近重置、双菜单栏口径与旧 `average` 配置兼容）；Rune 无头渲染并核对 `light` / `dark` / `warning` / `calibrate` 四场景及 1552 × 1300 README 双栏预览图；重装并拉起 `/Applications/Token Monitor.app`（PID 40772），签名校验通过且与项目包二进制 SHA-256 一致（未在桌面模拟点击系统菜单栏）。
 - 2026-12-07 14:50：全链路更名验收，`cargo test --workspace` 19/19 通过（0 警告，含旧数据目录自动迁移单测）；`./scripts/tests/tray-highlight.sh` 两组场景全部通过（exit 0）；重新渲染并核对 1552 × 1300 浅色 / 深色双栏预览图；安装并启动 `/Applications/Token Monitor.app`，签名校验通过且与项目包二进制一致。
 - 2026-12-07 14:37：占位模型过滤与活跃模型热度排序验收，`cargo test -p model-quota-core --locked` 17/17 全部通过（0 警告）；`--probe` 实测 Antigravity 活跃模型输出 `["gemini-4-neon-high", "gemini-4-hydrogen-tiered-high"]` 且彻底移除 `MODEL_PLACEHOLDER_M532`；已重装启动 `/Applications/QuotaPulse.app`（PID 99531），签名校验通过且与项目包二进制一致。
 - 2026-12-02 15:00：脱敏账号与订阅套餐全链路验收，`cargo test --workspace --locked` 17/17 全部通过（0 警告），覆盖脱敏函数、Codex `account/read` 与 Antigravity `statusLine` 解析；`--probe` 实机同时读到 Codex（`hn***s@gmail.com` / `Plus 订阅`）与 Antigravity（`hn***s@gmail.com` / `AI Pro 订阅`、4 窗口完整）；无头渲染核对浅色、深色与双栏预览图（1552 × 1300）无溢出截断；`/Applications/QuotaPulse.app`（PID 31025）通过签名校验且与项目包二进制一致。

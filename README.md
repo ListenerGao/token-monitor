@@ -1,12 +1,12 @@
 # token-monitor
 
-**Token Monitor** 是基于 Rust 与 [Rune](https://github.com/anomalyco/rune) 构建的 macOS 菜单栏 AI 模型额度与 Token 监控看板：常驻顶部菜单栏一眼查看剩余总量，点击展开弹窗查看不同模型的剩余额度进度、重置倒计时与今日 Token 用量。
+**Token Monitor** 是基于 Rust 与 [Rune](https://github.com/anomalyco/rune) 构建的 macOS 菜单栏 AI 模型额度与 Token 监控看板：常驻顶部菜单栏一眼查看今日 Token 用量与额度状态，点击展开弹窗查看各模型的剩余额度进度、重置倒计时与今日用量。
 
 ![Token Monitor 菜单栏看板的浅色与深色外观，示例数据](assets/popover-preview.png)
 
 ## 核心功能
 
-- **菜单栏常驻展示**：无 Dock 图标运行，顶部菜单栏实时展示各模型平均剩余百分比（支持在面板中切换为「最低剩余 %」），点击图标展开毛玻璃看板，点击桌面或其他窗口即可收起，再次点击菜单栏图标可重新展开。右键唤出快捷菜单。
+- **菜单栏常驻展示**：无 Dock 图标运行，顶部菜单栏以最紧迫额度迷你仪表配合今日 Token 用量展示（支持在设置或右键菜单切换为「最紧迫剩余 %」），点击图标展开毛玻璃看板，顶部「今日用量主卡」集中呈现今日总消耗、额度健康胶囊、今日请求与最近重置倒计时；点击桌面或其他窗口即可收起，再次点击菜单栏图标可重新展开。
 - **Codex 订阅实时采集**：优先通过官方 `codex app-server` 的 `account/rateLimits/read` 与 `account/read` 接口实时拉取 5 小时 / 周窗口剩余百分比、精确重置倒计时、脱敏账号与订阅套餐类型（零 Token 消耗，带 180 秒缓存），离线时自动回退至 `~/.codex/sessions` 本地会话日志，并持续记录项目目录与 Token 用量。
 - **Antigravity 订阅实时采集**：优先通过官方 `agy --settings` 单次会话 `statusLine` JSON 契约实时获取脱敏账号、订阅套餐类型（如 `AI Pro 订阅`）与 Gemini / Claude / GPT 4 个配额窗口（永不修改用户 `settings.json`，带 180 秒缓存），失败时自动回退至 `agy --output-format json -p=/usage` 或手动校准，并叠加本地会话 Token 追踪。
 - **多模型与复盘预留**：通过 `QuotaProvider` Trait 可插拔接入更多模型；本地 SQLite 同步落盘 `quota_snapshots` 与 `usage_events`，为后期按天 / 按项目的 Token 与费用复盘预留数据结构。

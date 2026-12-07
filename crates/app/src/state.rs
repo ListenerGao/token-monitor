@@ -122,7 +122,7 @@ impl UiState {
         self.is_refreshing = false;
 
         let (codex_5h_used, codex_7d_used, agy_rem) = if warning_mode {
-            (88.0, 42.0, 14.0)
+            (88.0, 42.0, 82.0)
         } else {
             (30.0, 8.0, 82.0)
         };
@@ -217,22 +217,12 @@ impl UiState {
             error: None,
         };
 
-        let headline = ((100.0 - codex_5h_used) + agy_rem) / 2.0;
-        let severity = if headline <= 5.0 {
-            QuotaSeverity::Critical
-        } else if headline <= 20.0 {
-            QuotaSeverity::Warning
-        } else {
-            QuotaSeverity::Normal
+        let cfg = AppConfig {
+            aggregation_mode: AggregationMode::TodayTokens,
+            ..AppConfig::default()
         };
-
-        self.summary = DashboardSummary {
-            headline_percent: Some(headline),
-            aggregation_mode: AggregationMode::Average,
-            severity,
-            providers: vec![codex, antigravity],
-            refreshed_at: now,
-        };
+        self.summary =
+            token_monitor_core::aggregate_dashboard(vec![codex, antigravity], &cfg, now);
     }
 
     pub fn build_calibration_from_form(&self) -> Result<ManualCalibration, String> {

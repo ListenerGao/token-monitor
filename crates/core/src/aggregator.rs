@@ -2,33 +2,23 @@ use std::collections::HashMap;
 
 use chrono::{DateTime, Utc};
 
-use crate::model::{
-    AggregationMode, AppConfig, DashboardSummary, ProviderQuota, QuotaSeverity,
-};
+use crate::model::{AppConfig, DashboardSummary, ProviderQuota, QuotaSeverity};
 
 /// Aggregates per-provider quota snapshots into the headline dashboard summary.
+///
+/// `headline_percent` always tracks the lowest remaining percentage across enabled providers
+/// so a full quota on one provider never masks a throttled or warning provider on another.
 pub fn aggregate_dashboard(
     providers: Vec<ProviderQuota>,
     config: &AppConfig,
     refreshed_at: DateTime<Utc>,
 ) -> DashboardSummary {
-    let values: Vec<f64> = providers
+    let headline_percent = providers
         .iter()
         .filter_map(|p| p.primary_remaining_percent)
+        .filter(|v| v.is_finite())
         .map(|v| v.clamp(0.0, 100.0))
-        .collect();
-
-    let headline_percent = if values.is_empty() {
-        None
-    } else {
-        match config.aggregation_mode {
-            AggregationMode::Average => {
-                let sum: f64 = values.iter().sum();
-                Some(sum / values.len() as f64)
-            }
-            AggregationMode::Minimum => values.into_iter().reduce(f64::min),
-        }
-    };
+        .reduce(f64::min);
 
     let severity = classify_severity(headline_percent, config);
 
@@ -105,10 +95,26 @@ impl AlertTracker {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::model::DataSourceKind;
+    use chrono::Duration;
 
-    fn mock_provider(id: &str, pct: Option<f64>, now: DateTime<Utc>) -> ProviderQuota {
+    use super::*;
+    use crate::model::{AggregationMode, DataSourceKind, QuotaWindow};
+
+    fn mock_provider(id: &str, pct: Option<f64>, tokens: u64, now: DateTime<Utc>) -> ProviderQuota {
+        let windows = pct
+            .map(|rem| {
+                vec![QuotaWindow {
+                    id: format!("{id}:5h"),
+                    label: "5 小时窗口".to_string(),
+                    window_minutes: Some(300),
+                    remaining_percent: rem,
+                    used_percent: (100.0 - rem).clamp(0.0, 100.0),
+                    resets_at: Some(now + Duration::minutes(90)),
+                    reset_elapsed: false,
+                    detail: None,
+                }]
+            })
+            .unwrap_or_default();
         ProviderQuota {
             provider_id: id.to_string(),
             display_name: id.to_string(),
@@ -116,10 +122,10 @@ mod tests {
             plan_label: None,
             source_kind: DataSourceKind::LiveLocalLog,
             primary_remaining_percent: pct,
-            windows: Vec::new(),
+            windows,
             active_models: Vec::new(),
-            today_tokens: 0,
-            today_requests: 0,
+            today_tokens: tokens,
+            today_requests: if tokens > 0 { 12 } else { 0 },
             updated_at: now,
             status_note: None,
             error: None,
@@ -127,30 +133,51 @@ mod tests {
     }
 
     #[test]
-    fn average_and_minimum_aggregation_match_contract() {
+    fn bottleneck_headline_and_menu_bar_modes_match_contract() {
         let now = Utc::now();
-        let providers = vec![
-            mock_provider("codex", Some(70.0), now),
-            mock_provider("antigravity", Some(30.0), now),
-            mock_provider("offline", None, now),
-        ];
+        let mut codex = mock_provider("codex", Some(18.0), 1_500_000, now);
+        codex.display_name = "Codex".to_string();
+        codex.windows[0].resets_at = Some(now + Duration::minutes(80));
+        let mut agy = mock_provider("antigravity", Some(82.0), 500_000, now);
+        agy.display_name = "Antigravity".to_string();
+        agy.windows[0].resets_at = Some(now + Duration::minutes(210));
+        let providers = vec![codex, agy, mock_provider("offline", None, 0, now)];
 
-        let avg_cfg = AppConfig {
-            aggregation_mode: AggregationMode::Average,
+        let token_cfg = AppConfig {
+            aggregation_mode: AggregationMode::TodayTokens,
             ..Default::default()
         };
-        let avg_summary = aggregate_dashboard(providers.clone(), &avg_cfg, now);
-        assert_eq!(avg_summary.headline_percent, Some(50.0));
-        assert_eq!(avg_summary.menu_bar_title(), "50%");
-        assert_eq!(avg_summary.severity, QuotaSeverity::Normal);
+        let token_summary = aggregate_dashboard(providers.clone(), &token_cfg, now);
+        assert_eq!(token_summary.headline_percent, Some(18.0));
+        assert_eq!(token_summary.severity, QuotaSeverity::Warning);
+        assert_eq!(token_summary.menu_bar_title(), "2.00M");
+        assert_eq!(token_summary.total_today_requests(), 24);
+        assert_eq!(
+            token_summary.soonest_reset_at(now),
+            Some(now + Duration::minutes(80))
+        );
+        let bn = token_summary.bottleneck().expect("bottleneck");
+        assert_eq!(bn.subject_label(), "Codex 5h");
+        assert_eq!(bn.remaining_percent, 18.0);
+        assert_eq!(
+            token_summary.menu_bar_tooltip(),
+            "Token Monitor · 今日 2.00M · 最低 Codex 5h 18%"
+        );
 
         let min_cfg = AppConfig {
             aggregation_mode: AggregationMode::Minimum,
             ..Default::default()
         };
         let min_summary = aggregate_dashboard(providers, &min_cfg, now);
-        assert_eq!(min_summary.headline_percent, Some(30.0));
-        assert_eq!(min_summary.menu_bar_title(), "30%");
+        assert_eq!(min_summary.headline_percent, Some(18.0));
+        assert_eq!(min_summary.menu_bar_title(), "18%");
+    }
+
+    #[test]
+    fn legacy_average_config_deserializes_to_today_tokens() {
+        let parsed: AppConfig =
+            serde_json::from_str(r#"{"aggregation_mode":"average"}"#).expect("legacy json");
+        assert_eq!(parsed.aggregation_mode, AggregationMode::TodayTokens);
     }
 
     #[test]
@@ -159,20 +186,20 @@ mod tests {
         let cfg = AppConfig::default();
         let mut tracker = AlertTracker::default();
 
-        let s1 = aggregate_dashboard(vec![mock_provider("codex", Some(50.0), now)], &cfg, now);
+        let s1 = aggregate_dashboard(vec![mock_provider("codex", Some(50.0), 0, now)], &cfg, now);
         assert!(tracker.evaluate(&s1, &cfg).is_empty());
 
-        let s2 = aggregate_dashboard(vec![mock_provider("codex", Some(18.0), now)], &cfg, now);
+        let s2 = aggregate_dashboard(vec![mock_provider("codex", Some(18.0), 0, now)], &cfg, now);
         let alerts = tracker.evaluate(&s2, &cfg);
         assert_eq!(alerts.len(), 1);
         assert_eq!(alerts[0].severity, QuotaSeverity::Warning);
 
         // Staying in Warning does not re-fire.
-        let s3 = aggregate_dashboard(vec![mock_provider("codex", Some(15.0), now)], &cfg, now);
+        let s3 = aggregate_dashboard(vec![mock_provider("codex", Some(15.0), 0, now)], &cfg, now);
         assert!(tracker.evaluate(&s3, &cfg).is_empty());
 
         // Escalating to Critical fires once.
-        let s4 = aggregate_dashboard(vec![mock_provider("codex", Some(4.0), now)], &cfg, now);
+        let s4 = aggregate_dashboard(vec![mock_provider("codex", Some(4.0), 0, now)], &cfg, now);
         let alerts = tracker.evaluate(&s4, &cfg);
         assert_eq!(alerts.len(), 1);
         assert_eq!(alerts[0].severity, QuotaSeverity::Critical);

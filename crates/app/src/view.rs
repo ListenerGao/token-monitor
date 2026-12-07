@@ -5,13 +5,12 @@ use token_monitor_core::{
 };
 use rune::tok::{TextStyle, motion, radius, space};
 use rune::{
-    Color, Cx, El, Pixels, ScrollSpec, SystemMaterial, TextEdit, Tx, col, el, memo, oklch, row,
-    text, text_input,
+    Color, Cx, El, ScrollSpec, SystemMaterial, TextEdit, Tx, col, el, oklch, row, text, text_input,
 };
 
 use crate::state::{ActiveTab, AppCommand, UiState};
 
-const FONT_HEADLINE: TextStyle = TextStyle::new(35.0, 650.0).features("'tnum' 1");
+const FONT_HEADLINE: TextStyle = TextStyle::new(29.0, 650.0).features("'tnum' 1");
 const FONT_TITLE: TextStyle = TextStyle::new(15.0, 650.0);
 const FONT_LABEL: TextStyle = TextStyle::new(13.0, 500.0);
 const FONT_BODY: TextStyle = TextStyle::new(12.5, 400.0);
@@ -178,82 +177,111 @@ fn header_bar(s: &UiState, p: &Palette) -> El {
 }
 
 fn summary_card(s: &UiState) -> El {
-    let percent = s.summary.headline_percent;
-    let ink = match s.summary.severity {
-        QuotaSeverity::Critical => [255, 126, 115],
-        QuotaSeverity::Warning => [255, 197, 110],
-        _ => [115, 239, 201],
-    };
     let white = oklch(0.98, 0.009, 170.0);
     let muted = oklch(0.81, 0.029, 175.0);
     let summary = &s.summary;
-    let requests: u64 = summary.providers.iter().map(|pr| pr.today_requests).sum();
-    let tokens: u64 = summary.providers.iter().map(|pr| pr.today_tokens).sum();
-    let metric = |label, value: String| {
+    let requests = summary.total_today_requests();
+    let tokens = summary.total_today_tokens();
+    let soonest_reset = summary.soonest_reset_at(s.now);
+
+    let kicker = if summary.providers.is_empty() {
+        "今日总消耗".to_string()
+    } else {
+        format!("今日总消耗 · {} 个平台", summary.providers.len())
+    };
+    let headline_tokens = if summary.providers.is_empty() {
+        "--".to_string()
+    } else {
+        format_tokens(tokens)
+    };
+
+    let (pill_text, pill_bg, pill_fg, reset_accent) = match (summary.severity, summary.bottleneck()) {
+        (QuotaSeverity::Critical, Some(bn)) => (
+            format!("▲ {} 仅剩 {:.0}%", bn.subject_label(), bn.remaining_percent.round()),
+            oklch(0.36, 0.095, 25.0),
+            oklch(0.87, 0.11, 24.0),
+            oklch(0.87, 0.11, 24.0),
+        ),
+        (QuotaSeverity::Warning, Some(bn)) => (
+            format!("▲ {} 仅剩 {:.0}%", bn.subject_label(), bn.remaining_percent.round()),
+            oklch(0.37, 0.072, 75.0),
+            oklch(0.88, 0.115, 80.0),
+            oklch(0.88, 0.115, 80.0),
+        ),
+        (QuotaSeverity::Normal, Some(bn)) => (
+            format!(
+                "● 全部充裕 · 最低 {} {:.0}%",
+                bn.display_name,
+                bn.remaining_percent.round()
+            ),
+            oklch(0.36, 0.052, 181.0),
+            oklch(0.88, 0.095, 173.0),
+            white,
+        ),
+        _ => (
+            "○ 等待额度同步".to_string(),
+            oklch(0.35, 0.032, 185.0),
+            muted,
+            white,
+        ),
+    };
+
+    let reset_value = match soonest_reset {
+        Some(ts) => format_countdown(Some(ts), s.now),
+        None => "--".to_string(),
+    };
+    let reset_color = if soonest_reset.is_some() {
+        reset_accent
+    } else {
+        muted
+    };
+
+    let metric = |label: &'static str, value: String, value_color: Color| {
         row()
             .w_full()
             .center_y()
-            .gap(8.0)
+            .gap(6.0)
             .child(text(label).grow(1.0).font(FONT_BADGE).color(muted))
-            .child(text(value).font(FONT_LABEL).color(white))
+            .child(text(value).font(FONT_LABEL).color(value_color))
     };
+
     row()
         .key("summary-card")
         .w_full()
-        .px(12.0)
-        .py(10.0)
-        .gap(8.0)
+        .px(14.0)
+        .py(11.0)
+        .gap(10.0)
         .center_y()
         .radius(radius::LG)
         .gradient(oklch(0.34, 0.052, 186.0), oklch(0.255, 0.035, 202.0))
-        .child(memo(
-            "summary-dial",
-            (percent.map(f64::to_bits), ink),
-            || {
-                let pixels = Pixels::new();
-                pixels.set(
-                    128,
-                    128,
-                    crate::gauge::render(128, percent, ink, [244, 255, 251], 0.27),
-                );
-                el().size(63.0, 63.0).pixels(&pixels)
-            },
-        ))
         .child(
             col()
                 .grow(1.0)
-                .gap(1.0)
+                .min_w(0.0)
+                .gap(4.0)
+                .child(text(kicker).font(FONT_BADGE).color(muted))
                 .child(
-                    text(summary.menu_bar_title())
-                        .key("headline-pct")
+                    text(headline_tokens)
+                        .key("headline-tokens")
                         .font(FONT_HEADLINE)
                         .color(white),
                 )
                 .child(
-                    row()
-                        .key("mode-pill")
-                        .role("button")
-                        .label("切换汇总口径")
-                        .w(84.0)
-                        .h(23.0)
-                        .px(7.0)
-                        .center()
-                        .radius(6.0)
-                        .fill(oklch(0.37, 0.041, 185.0))
-                        .hover(oklch(0.42, 0.045, 185.0))
-                        .on_press(|s: &mut UiState| {
-                            s.set_aggregation_mode(s.summary.aggregation_mode.toggle());
-                        })
-                        .child(
-                            text(format!("{} ⇄", summary.aggregation_mode.label()))
-                                .font(FONT_CAPTION)
-                                .color(white),
-                        ),
+                    row().w_full().child(
+                        row()
+                            .key("quota-health-pill")
+                            .h(21.0)
+                            .px(8.0)
+                            .center_y()
+                            .radius(10.5)
+                            .fill(pill_bg)
+                            .child(text(pill_text).font(FONT_BADGE).color(pill_fg)),
+                    ),
                 ),
         )
         .child(
             col()
-                .w(115.0)
+                .w(116.0)
                 .pl(10.0)
                 .gap(8.0)
                 .border_sides([0.0, 0.0, 0.0, 1.0], oklch(0.48, 0.031, 180.0))
@@ -264,15 +292,9 @@ fn summary_card(s: &UiState) -> El {
                     } else {
                         requests.to_string()
                     },
+                    white,
                 ))
-                .child(metric(
-                    "今日 Token",
-                    if summary.providers.is_empty() {
-                        "--".into()
-                    } else {
-                        format_tokens(tokens)
-                    },
-                )),
+                .child(metric("最近重置", reset_value, reset_color)),
         )
 }
 
@@ -709,7 +731,7 @@ fn settings_body(s: &UiState, p: &Palette) -> El {
             ),
     );
 
-    let avg_active = s.summary.aggregation_mode == AggregationMode::Average;
+    let tokens_active = s.summary.aggregation_mode == AggregationMode::TodayTokens;
     stack = stack.child(
         col()
             .key("prefs-card")
@@ -727,21 +749,21 @@ fn settings_body(s: &UiState, p: &Palette) -> El {
                     .center_y()
                     .gap(6.0)
                     .child(
-                        text("汇总方式")
+                        text("菜单栏显示")
                             .grow(1.0)
                             .font(FONT_CAPTION)
                             .color(p.text_secondary),
                     )
                     .child(mode_choice_btn(
-                        "平均剩余 %",
-                        AggregationMode::Average,
-                        avg_active,
+                        "今日 Token",
+                        AggregationMode::TodayTokens,
+                        tokens_active,
                         p,
                     ))
                     .child(mode_choice_btn(
-                        "最低剩余 %",
+                        "最紧迫剩余 %",
                         AggregationMode::Minimum,
-                        !avg_active,
+                        !tokens_active,
                         p,
                     )),
             )

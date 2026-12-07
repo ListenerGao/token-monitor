@@ -32,34 +32,35 @@ impl DataSourceKind {
     }
 }
 
-/// How the top menu bar headline percentage is aggregated across enabled providers.
+/// What the macOS menu bar text displays alongside the gauge icon.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AggregationMode {
-    /// Arithmetic mean of each enabled provider's effective remaining percentage (default).
-    Average,
-    /// Minimum remaining percentage across enabled providers (bottleneck view).
+    /// Total tokens consumed today across enabled providers (default; migrates legacy `average`).
+    #[serde(alias = "average")]
+    TodayTokens,
+    /// Lowest remaining percentage across enabled providers (most urgent window).
     Minimum,
 }
 
 impl Default for AggregationMode {
     fn default() -> Self {
-        Self::Average
+        Self::TodayTokens
     }
 }
 
 impl AggregationMode {
     pub fn label(self) -> &'static str {
         match self {
-            Self::Average => "平均剩余",
-            Self::Minimum => "最低剩余",
+            Self::TodayTokens => "今日 Token",
+            Self::Minimum => "最紧迫剩余",
         }
     }
 
     pub fn toggle(self) -> Self {
         match self {
-            Self::Average => Self::Minimum,
-            Self::Minimum => Self::Average,
+            Self::TodayTokens => Self::Minimum,
+            Self::Minimum => Self::TodayTokens,
         }
     }
 }
@@ -241,7 +242,7 @@ pub struct AppConfig {
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
-            aggregation_mode: AggregationMode::Average,
+            aggregation_mode: AggregationMode::TodayTokens,
             refresh_interval_secs: 30,
             notify_warning_threshold: 20.0,
             notify_critical_threshold: 5.0,
@@ -282,9 +283,29 @@ impl AppConfig {
     }
 }
 
+/// The most constrained quota window across enabled providers.
+#[derive(Debug, Clone, PartialEq)]
+pub struct QuotaBottleneck {
+    pub provider_id: String,
+    pub display_name: String,
+    pub window_short_label: Option<String>,
+    pub remaining_percent: f64,
+}
+
+impl QuotaBottleneck {
+    /// Short subject label combining provider and window when available (e.g. `Codex 5h`).
+    pub fn subject_label(&self) -> String {
+        match self.window_short_label.as_deref() {
+            Some(win) if !win.is_empty() => format!("{} {win}", self.display_name),
+            _ => self.display_name.clone(),
+        }
+    }
+}
+
 /// Aggregated state rendered in the macOS menu bar and popover.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DashboardSummary {
+    /// Lowest remaining percentage across enabled providers (drives tray dial and severity).
     pub headline_percent: Option<f64>,
     pub aggregation_mode: AggregationMode,
     pub severity: QuotaSeverity,
@@ -293,13 +314,118 @@ pub struct DashboardSummary {
 }
 
 impl DashboardSummary {
+    /// Total tokens consumed today across all providers in this snapshot.
+    pub fn total_today_tokens(&self) -> u64 {
+        self.providers
+            .iter()
+            .fold(0_u64, |acc, p| acc.saturating_add(p.today_tokens))
+    }
+
+    /// Total requests executed today across all providers in this snapshot.
+    pub fn total_today_requests(&self) -> u64 {
+        self.providers
+            .iter()
+            .fold(0_u64, |acc, p| acc.saturating_add(p.today_requests))
+    }
+
+    /// Soonest future reset timestamp across all providers.
+    pub fn soonest_reset_at(&self, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
+        self.providers
+            .iter()
+            .filter_map(|p| p.next_reset_at(now))
+            .min()
+    }
+
+    /// Identifies the single most constrained provider/window across all providers.
+    pub fn bottleneck(&self) -> Option<QuotaBottleneck> {
+        let mut best: Option<QuotaBottleneck> = None;
+        for provider in &self.providers {
+            let Some(pct) = provider
+                .primary_remaining_percent
+                .filter(|v| v.is_finite())
+                .map(|v| v.clamp(0.0, 100.0))
+            else {
+                continue;
+            };
+
+            let replace = match &best {
+                None => true,
+                Some(current) => pct < current.remaining_percent,
+            };
+            if !replace {
+                continue;
+            }
+
+            let window_short_label = provider
+                .windows
+                .iter()
+                .filter(|w| w.remaining_percent.is_finite())
+                .min_by(|a, b| {
+                    let da = (a.remaining_percent.clamp(0.0, 100.0) - pct).abs();
+                    let db = (b.remaining_percent.clamp(0.0, 100.0) - pct).abs();
+                    da.total_cmp(&db).then_with(|| {
+                        a.window_minutes
+                            .unwrap_or(u32::MAX)
+                            .cmp(&b.window_minutes.unwrap_or(u32::MAX))
+                    })
+                })
+                .and_then(short_window_label);
+
+            best = Some(QuotaBottleneck {
+                provider_id: provider.provider_id.clone(),
+                display_name: provider.display_name.clone(),
+                window_short_label,
+                remaining_percent: pct,
+            });
+        }
+        best
+    }
+
     /// Short monospaced string displayed beside the macOS menu bar icon.
     pub fn menu_bar_title(&self) -> String {
-        match self.headline_percent {
-            Some(pct) => format!("{:.0}%", pct.clamp(0.0, 100.0).round()),
-            None => "--%".to_string(),
+        match self.aggregation_mode {
+            AggregationMode::TodayTokens => {
+                if self.providers.is_empty() {
+                    "--".to_string()
+                } else {
+                    format_tokens(self.total_today_tokens())
+                }
+            }
+            AggregationMode::Minimum => match self.headline_percent {
+                Some(pct) => format!("{:.0}%", pct.clamp(0.0, 100.0).round()),
+                None => "--%".to_string(),
+            },
         }
     }
+
+    /// Concise native hover tooltip for the macOS menu bar item.
+    pub fn menu_bar_tooltip(&self) -> String {
+        if self.providers.is_empty() {
+            return "Token Monitor · 等待同步".to_string();
+        }
+        let tokens = format_tokens(self.total_today_tokens());
+        match self.bottleneck() {
+            Some(bn) => format!(
+                "Token Monitor · 今日 {tokens} · 最低 {} {:.0}%",
+                bn.subject_label(),
+                bn.remaining_percent.round()
+            ),
+            None => format!("Token Monitor · 今日 {tokens} · 等待额度同步"),
+        }
+    }
+}
+
+fn short_window_label(window: &QuotaWindow) -> Option<String> {
+    if window.window_minutes == Some(300) || window.label.contains("5 小时") {
+        return Some("5h".to_string());
+    }
+    if window.window_minutes == Some(1_440) || window.label.contains("24 小时") {
+        return Some("24h".to_string());
+    }
+    if window.window_minutes == Some(10_080) || window.label.contains("周") {
+        return Some("周额度".to_string());
+    }
+    None
 }
 
 /// Aggregated daily usage row (reserved hook for future daily token/cost review UI).

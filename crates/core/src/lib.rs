@@ -10,8 +10,8 @@ pub mod storage;
 pub use aggregator::{AlertEvent, AlertTracker, aggregate_dashboard};
 pub use model::{
     AggregationMode, AppConfig, DailyUsageRow, DashboardSummary, DataSourceKind,
-    ManualCalibration, ProjectUsageRow, ProviderQuota, QuotaSeverity, QuotaWindow, UsageEvent,
-    format_countdown, format_tokens, mask_account_label,
+    ManualCalibration, ProjectUsageRow, ProviderQuota, QuotaBottleneck, QuotaSeverity, QuotaWindow,
+    UsageEvent, format_countdown, format_tokens, mask_account_label,
 };
 pub use provider::{ProviderContext, ProviderOutput, ProviderRegistry, QuotaProvider};
 pub use scheduler::{DashboardController, RefreshReason};
