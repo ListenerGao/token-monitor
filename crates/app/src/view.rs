@@ -1,7 +1,6 @@
 use chrono::Local;
 use token_monitor_core::{
-    AggregationMode, DataSourceKind, ProviderQuota, QuotaSeverity, QuotaWindow, format_countdown,
-    format_tokens,
+    DataSourceKind, ProviderQuota, QuotaSeverity, QuotaWindow, format_countdown, format_tokens,
 };
 use rune::tok::{TextStyle, motion, radius, space};
 use rune::{
@@ -731,7 +730,6 @@ fn settings_body(s: &UiState, p: &Palette) -> El {
             ),
     );
 
-    let tokens_active = s.summary.aggregation_mode == AggregationMode::TodayTokens;
     stack = stack.child(
         col()
             .key("prefs-card")
@@ -742,31 +740,7 @@ fn settings_body(s: &UiState, p: &Palette) -> El {
             .fill(p.card)
             .border(1.0, p.card_border)
             .gap(10.0)
-            .child(text("菜单栏与通知").font(FONT_TITLE).color(p.text))
-            .child(
-                row()
-                    .w_full()
-                    .center_y()
-                    .gap(6.0)
-                    .child(
-                        text("菜单栏显示")
-                            .grow(1.0)
-                            .font(FONT_CAPTION)
-                            .color(p.text_secondary),
-                    )
-                    .child(mode_choice_btn(
-                        "今日 Token",
-                        AggregationMode::TodayTokens,
-                        tokens_active,
-                        p,
-                    ))
-                    .child(mode_choice_btn(
-                        "最紧迫剩余 %",
-                        AggregationMode::Minimum,
-                        !tokens_active,
-                        p,
-                    )),
-            )
+            .child(text("通知设置").font(FONT_TITLE).color(p.text))
             .child(
                 row()
                     .w_full()
@@ -913,26 +887,6 @@ fn cycle_btn(label: &'static str, mins: u32, current: u32, p: &Palette) -> El {
         .hover(p.hover)
         .on_press(move |s: &mut UiState| {
             s.cal_cycle_minutes = mins;
-        })
-        .child(text(label).font(FONT_BADGE).color(if selected {
-            p.accent
-        } else {
-            p.text_secondary
-        }))
-}
-
-fn mode_choice_btn(label: &'static str, mode: AggregationMode, selected: bool, p: &Palette) -> El {
-    row()
-        .key(format!("mode-{mode:?}"))
-        .role("button")
-        .h(24.0)
-        .px(8.0)
-        .center()
-        .radius(radius::SM)
-        .fill(if selected { p.accent_bg } else { p.subtle_bg })
-        .hover(p.hover)
-        .on_press(move |s: &mut UiState| {
-            s.set_aggregation_mode(mode);
         })
         .child(text(label).font(FONT_BADGE).color(if selected {
             p.accent

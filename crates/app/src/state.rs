@@ -4,8 +4,8 @@ use std::sync::{Arc, OnceLock};
 
 use chrono::{DateTime, Duration, Utc};
 use token_monitor_core::{
-    AggregationMode, AppConfig, DashboardSummary, DataSourceKind, ManualCalibration,
-    ProviderQuota, QuotaSeverity, QuotaWindow,
+    AppConfig, DashboardSummary, DataSourceKind, ManualCalibration, ProviderQuota, QuotaSeverity,
+    QuotaWindow,
 };
 use rune::{TextEdit, Tray};
 
@@ -18,7 +18,6 @@ pub enum ActiveTab {
 #[derive(Debug, Clone)]
 pub enum AppCommand {
     RefreshNow,
-    SetAggregationMode(AggregationMode),
     ToggleNotifications,
     SaveAntigravityCalibration(ManualCalibration),
 }
@@ -90,21 +89,6 @@ impl UiState {
     pub fn send(&mut self, cmd: AppCommand) {
         if let Some(tx) = &self.tx {
             let _ = tx.send(cmd);
-        }
-    }
-
-    pub fn set_aggregation_mode(&mut self, mode: AggregationMode) {
-        if self.tx.is_some() {
-            // The worker publishes the mode together with its recalculated percentage.
-            self.send(AppCommand::SetAggregationMode(mode));
-        } else {
-            // Preview scenes have no worker and aggregate their fixture data locally.
-            let config = AppConfig { aggregation_mode: mode, ..AppConfig::default() };
-            self.summary = token_monitor_core::aggregate_dashboard(
-                std::mem::take(&mut self.summary.providers),
-                &config,
-                self.summary.refreshed_at,
-            );
         }
     }
 
@@ -217,10 +201,7 @@ impl UiState {
             error: None,
         };
 
-        let cfg = AppConfig {
-            aggregation_mode: AggregationMode::TodayTokens,
-            ..AppConfig::default()
-        };
+        let cfg = AppConfig::default();
         self.summary =
             token_monitor_core::aggregate_dashboard(vec![codex, antigravity], &cfg, now);
     }

@@ -22,6 +22,7 @@ MVP 第一版已交付验收（Codex + Antigravity 订阅套餐 + macOS 菜单�
 
 ## 最近完成
 
+- 2026-12-06 23:38：菜单栏改为纯图标展示（移除旁侧用量文字与多余菜单切换项，保留悬停摘要 Tooltip），并按 macOS HIG 精修开放仪表盘图标（16 pt 光学外径、纤细圆弧、等宽圆帽细指针与圆心轴点），已重装重启 `/Applications/Token Monitor.app`。
 - 2026-12-06 23:26：顶部总览卡片升级为「今日用量主卡」（大号今日总 Token + 额度健康胶囊 + 今日请求与最近重置倒计时），彻底移除跨平台「平均剩余」伪指标；核心聚合与菜单栏改为追踪最紧迫瓶颈并提供「今日 Token / 最紧迫剩余 %」双显示口径（自动兼容旧版 `average` 配置），已刷新 README 双栏预览图并重装启动 `/Applications/Token Monitor.app`。
 - 2026-12-07 14:50：项目名与应用名统一更名为 **token-monitor** / **Token Monitor**（Cargo 包名 `token-monitor-core` / `token-monitor-app`、Bundle ID `com.listenergao.token-monitor`、安装包 `/Applications/Token Monitor.app`），新增旧版数据目录 `model-quota-dashboard` -> `token-monitor` 启动自动平滑迁移，刷新 README 双栏预览图并同步全部文档。
 - 2026-12-07 14:37：过滤卡片底部 `MODEL_PLACEHOLDER_*` 内部占位名与 `*-unknown` 兜底值，并将 Codex 与 Antigravity 的活跃模型展示改为按使用次数与最近使用时间降序排列（用量统计不受影响），已重装启动 `/Applications/QuotaPulse.app`。
@@ -37,6 +38,7 @@ MVP 第一版已交付验收（Codex + Antigravity 订阅套餐 + macOS 菜单�
 
 ## 最近验证
 
+- 2026-12-06 23:38：菜单栏纯图标与精修仪表盘验收，`cargo test --workspace --offline --locked` 20/20 通过（0 警告，含旧版 `average` / `today_tokens` / `minimum` 配置兼容单测）；核对 44 × 44 实像素图标四档状态图与精简后的设置页无头截图；重装重启 `/Applications/Token Monitor.app`（PID 50932），签名校验通过且与项目包二进制 SHA-256 一致（菜单栏实机外观由系统顶部栏直接呈现）。
 - 2026-12-06 23:26：今日用量主卡与最紧迫口径全链路验收，`cargo test --workspace --offline --locked` 20/20 通过（0 警告，覆盖不均衡瓶颈识别、最近重置、双菜单栏口径与旧 `average` 配置兼容）；Rune 无头渲染并核对 `light` / `dark` / `warning` / `calibrate` 四场景及 1552 × 1300 README 双栏预览图；重装并拉起 `/Applications/Token Monitor.app`（PID 40772），签名校验通过且与项目包二进制 SHA-256 一致（未在桌面模拟点击系统菜单栏）。
 - 2026-12-07 14:50：全链路更名验收，`cargo test --workspace` 19/19 通过（0 警告，含旧数据目录自动迁移单测）；`./scripts/tests/tray-highlight.sh` 两组场景全部通过（exit 0）；重新渲染并核对 1552 × 1300 浅色 / 深色双栏预览图；安装并启动 `/Applications/Token Monitor.app`，签名校验通过且与项目包二进制一致。
 - 2026-12-07 14:37：占位模型过滤与活跃模型热度排序验收，`cargo test -p model-quota-core --locked` 17/17 全部通过（0 警告）；`--probe` 实测 Antigravity 活跃模型输出 `["gemini-4-neon-high", "gemini-4-hydrogen-tiered-high"]` 且彻底移除 `MODEL_PLACEHOLDER_M532`；已重装启动 `/Applications/QuotaPulse.app`（PID 99531），签名校验通过且与项目包二进制一致。

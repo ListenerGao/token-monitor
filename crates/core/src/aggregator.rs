@@ -133,7 +133,7 @@ mod tests {
     }
 
     #[test]
-    fn bottleneck_headline_and_menu_bar_modes_match_contract() {
+    fn bottleneck_headline_and_icon_only_menu_bar_match_contract() {
         let now = Utc::now();
         let mut codex = mock_provider("codex", Some(18.0), 1_500_000, now);
         codex.display_name = "Codex".to_string();
@@ -143,41 +143,34 @@ mod tests {
         agy.windows[0].resets_at = Some(now + Duration::minutes(210));
         let providers = vec![codex, agy, mock_provider("offline", None, 0, now)];
 
-        let token_cfg = AppConfig {
-            aggregation_mode: AggregationMode::TodayTokens,
-            ..Default::default()
-        };
-        let token_summary = aggregate_dashboard(providers.clone(), &token_cfg, now);
-        assert_eq!(token_summary.headline_percent, Some(18.0));
-        assert_eq!(token_summary.severity, QuotaSeverity::Warning);
-        assert_eq!(token_summary.menu_bar_title(), "2.00M");
-        assert_eq!(token_summary.total_today_requests(), 24);
+        let cfg = AppConfig::default();
+        let summary = aggregate_dashboard(providers, &cfg, now);
+        assert_eq!(summary.headline_percent, Some(18.0));
+        assert_eq!(summary.severity, QuotaSeverity::Warning);
+        assert_eq!(summary.menu_bar_title(), "");
+        assert_eq!(summary.total_today_tokens(), 2_000_000);
+        assert_eq!(summary.total_today_requests(), 24);
         assert_eq!(
-            token_summary.soonest_reset_at(now),
+            summary.soonest_reset_at(now),
             Some(now + Duration::minutes(80))
         );
-        let bn = token_summary.bottleneck().expect("bottleneck");
+        let bn = summary.bottleneck().expect("bottleneck");
         assert_eq!(bn.subject_label(), "Codex 5h");
         assert_eq!(bn.remaining_percent, 18.0);
         assert_eq!(
-            token_summary.menu_bar_tooltip(),
+            summary.menu_bar_tooltip(),
             "Token Monitor · 今日 2.00M · 最低 Codex 5h 18%"
         );
-
-        let min_cfg = AppConfig {
-            aggregation_mode: AggregationMode::Minimum,
-            ..Default::default()
-        };
-        let min_summary = aggregate_dashboard(providers, &min_cfg, now);
-        assert_eq!(min_summary.headline_percent, Some(18.0));
-        assert_eq!(min_summary.menu_bar_title(), "18%");
     }
 
     #[test]
-    fn legacy_average_config_deserializes_to_today_tokens() {
-        let parsed: AppConfig =
-            serde_json::from_str(r#"{"aggregation_mode":"average"}"#).expect("legacy json");
-        assert_eq!(parsed.aggregation_mode, AggregationMode::TodayTokens);
+    fn legacy_menu_bar_modes_deserialize_to_icon_only() {
+        for legacy in ["average", "today_tokens", "minimum"] {
+            let parsed: AppConfig =
+                serde_json::from_str(&format!(r#"{{"aggregation_mode":"{legacy}"}}"#))
+                    .expect("legacy json");
+            assert_eq!(parsed.aggregation_mode, AggregationMode::IconOnly);
+        }
     }
 
     #[test]

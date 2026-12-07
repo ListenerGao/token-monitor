@@ -32,35 +32,25 @@ impl DataSourceKind {
     }
 }
 
-/// What the macOS menu bar text displays alongside the gauge icon.
+/// Menu bar presentation mode (currently icon-only; legacy config values deserialize cleanly).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AggregationMode {
-    /// Total tokens consumed today across enabled providers (default; migrates legacy `average`).
-    #[serde(alias = "average")]
-    TodayTokens,
-    /// Lowest remaining percentage across enabled providers (most urgent window).
-    Minimum,
+    /// Icon-only macOS status bar item (default; migrates legacy text modes cleanly).
+    #[serde(alias = "average", alias = "today_tokens", alias = "minimum")]
+    IconOnly,
 }
 
 impl Default for AggregationMode {
     fn default() -> Self {
-        Self::TodayTokens
+        Self::IconOnly
     }
 }
 
 impl AggregationMode {
     pub fn label(self) -> &'static str {
         match self {
-            Self::TodayTokens => "今日 Token",
-            Self::Minimum => "最紧迫剩余",
-        }
-    }
-
-    pub fn toggle(self) -> Self {
-        match self {
-            Self::TodayTokens => Self::Minimum,
-            Self::Minimum => Self::TodayTokens,
+            Self::IconOnly => "仅图标",
         }
     }
 }
@@ -242,7 +232,7 @@ pub struct AppConfig {
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
-            aggregation_mode: AggregationMode::TodayTokens,
+            aggregation_mode: AggregationMode::IconOnly,
             refresh_interval_secs: 30,
             notify_warning_threshold: 20.0,
             notify_critical_threshold: 5.0,
@@ -381,20 +371,10 @@ impl DashboardSummary {
         best
     }
 
-    /// Short monospaced string displayed beside the macOS menu bar icon.
+    /// Short string displayed beside the macOS menu bar icon (empty in icon-only mode).
     pub fn menu_bar_title(&self) -> String {
         match self.aggregation_mode {
-            AggregationMode::TodayTokens => {
-                if self.providers.is_empty() {
-                    "--".to_string()
-                } else {
-                    format_tokens(self.total_today_tokens())
-                }
-            }
-            AggregationMode::Minimum => match self.headline_percent {
-                Some(pct) => format!("{:.0}%", pct.clamp(0.0, 100.0).round()),
-                None => "--%".to_string(),
-            },
+            AggregationMode::IconOnly => String::new(),
         }
     }
 

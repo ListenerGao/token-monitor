@@ -13,8 +13,7 @@ use std::time::Duration;
 
 use chrono::Utc;
 use token_monitor_core::{
-    AggregationMode, AppConfig, DashboardController, DashboardSummary, RefreshReason,
-    default_app_data_dir,
+    AppConfig, DashboardController, DashboardSummary, RefreshReason, default_app_data_dir,
 };
 use rune::{
     App, AppHandle, AppSpec, Key, KeyEvent, MacWindowOptions, Tray, TrayEvent, TrayItem, TraySpec,
@@ -134,7 +133,6 @@ fn main() {
         // AppKit's `NSApplication` / WindowServer connection is initialized before `NSStatusBar`.
         let tray_app = handle.clone();
         let tray_cmd_tx = cmd_tx.clone();
-        let initial_mode = initial_config.aggregation_mode;
         handle.update(move |s, _| {
             let tray_spec = TraySpec::new(
                 "com.listenergao.token-monitor",
@@ -142,7 +140,7 @@ fn main() {
                 build_tray_icon(s.summary.headline_percent, s.summary.severity),
             )
             .tooltip("Token Monitor · 点击展开明细")
-            .menu(build_tray_menu(initial_mode, start_open));
+            .menu(build_tray_menu(start_open));
 
             let weak_tray = Arc::downgrade(&s.tray);
             let tray_highlighted = Arc::clone(&s.tray_highlighted);
@@ -155,22 +153,13 @@ fn main() {
                     "refresh" => {
                         let _ = tray_cmd_tx.send(AppCommand::RefreshNow);
                     }
-                    "mode_tokens" => {
-                        let _ = tray_cmd_tx
-                            .send(AppCommand::SetAggregationMode(AggregationMode::TodayTokens));
-                    }
-                    "mode_min" => {
-                        let _ = tray_cmd_tx
-                            .send(AppCommand::SetAggregationMode(AggregationMode::Minimum));
-                    }
                     "quit" => tray_app.quit(),
                     _ => {}
                 },
                 _ => {}
             }) {
                 Ok(tray) => {
-                    let title = s.summary.menu_bar_title();
-                    tray.set_title(title);
+                    tray.set_title(String::new());
                     tray.set_tooltip(s.summary.menu_bar_tooltip());
                     s.tray_highlighted.store(start_open, Ordering::Relaxed);
                     tray.set_highlighted(start_open);
@@ -230,7 +219,7 @@ fn set_tray_popover_state(s: &UiState, visible: bool) {
     s.tray_highlighted.store(visible, Ordering::Relaxed);
     if let Some(tray) = s.tray.get() {
         tray.set_highlighted(visible);
-        tray.set_menu(build_tray_menu(s.summary.aggregation_mode, visible));
+        tray.set_menu(build_tray_menu(visible));
     }
 }
 
@@ -303,11 +292,6 @@ fn handle_command(ctrl: &mut DashboardController, cmd: AppCommand, handle: &AppH
         AppCommand::RefreshNow => {
             run_refresh(ctrl, RefreshReason::Manual, handle);
         }
-        AppCommand::SetAggregationMode(mode) => {
-            if let Ok((summary, alerts)) = ctrl.set_aggregation_mode(mode, now) {
-                publish_summary(summary, &alerts, handle);
-            }
-        }
         AppCommand::ToggleNotifications => {
             let _ = ctrl.toggle_notifications();
         }
@@ -338,16 +322,11 @@ fn publish_summary(
     handle: &AppHandle<UiState>,
 ) {
     let now = Utc::now();
-    let app = handle.clone();
     handle.update(move |s, _| {
         if let Some(tray) = s.tray.get() {
-            let title = summary.menu_bar_title();
-            tray.set_title(title);
+            tray.set_title(String::new());
             let _ = tray.set_icon(build_tray_icon(summary.headline_percent, summary.severity));
             tray.set_tooltip(summary.menu_bar_tooltip());
-            if s.summary.aggregation_mode != summary.aggregation_mode {
-                tray.set_menu(build_tray_menu(summary.aggregation_mode, app.is_visible()));
-            }
         }
         s.summary = summary;
         s.now = now;
@@ -359,7 +338,7 @@ fn publish_summary(
     }
 }
 
-fn build_tray_menu(mode: AggregationMode, is_open: bool) -> Vec<TrayItem> {
+fn build_tray_menu(is_open: bool) -> Vec<TrayItem> {
     vec![
         TrayItem::action(
             "toggle",
@@ -370,17 +349,6 @@ fn build_tray_menu(mode: AggregationMode, is_open: bool) -> Vec<TrayItem> {
             },
         ),
         TrayItem::action("refresh", "立即刷新"),
-        TrayItem::Separator,
-        TrayItem::check(
-            "mode_tokens",
-            "菜单栏：今日 Token 用量",
-            mode == AggregationMode::TodayTokens,
-        ),
-        TrayItem::check(
-            "mode_min",
-            "菜单栏：最紧迫剩余 %",
-            mode == AggregationMode::Minimum,
-        ),
         TrayItem::Separator,
         TrayItem::action("quit", "退出 Token Monitor"),
     ]
