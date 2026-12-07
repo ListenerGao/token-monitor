@@ -2,7 +2,8 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-APP_NAME="QuotaPulse"
+APP_NAME="Token Monitor"
+EXEC_NAME="TokenMonitor"
 BUNDLE_DIR="$ROOT_DIR/dist/${APP_NAME}.app"
 CONTENTS_DIR="$BUNDLE_DIR/Contents"
 MACOS_DIR="$CONTENTS_DIR/MacOS"
@@ -22,26 +23,26 @@ if ! command -v "$CARGO_BIN" >/dev/null 2>&1 && [ -x "$HOME/.cargo/bin/cargo" ];
 fi
 
 echo "==> Building release binary..."
-(cd "$ROOT_DIR" && "$CARGO_BIN" build --release -p model-quota-app)
+(cd "$ROOT_DIR" && "$CARGO_BIN" build --release -p token-monitor-app)
 
 echo "==> Assembling macOS .app bundle at $BUNDLE_DIR..."
-rm -rf "$BUNDLE_DIR" "$ROOT_DIR/dist/ModelQuotaDashboard.app"
+rm -rf "$BUNDLE_DIR" "$ROOT_DIR/dist/ModelQuotaDashboard.app" "$ROOT_DIR/dist/QuotaPulse.app"
 mkdir -p "$MACOS_DIR" "$RESOURCES_DIR/en.lproj" "$RESOURCES_DIR/zh_CN.lproj"
-cp "$ROOT_DIR/target/release/model-quota-app" "$MACOS_DIR/$APP_NAME"
-chmod +x "$MACOS_DIR/$APP_NAME"
+cp "$ROOT_DIR/target/release/token-monitor-app" "$MACOS_DIR/$EXEC_NAME"
+chmod +x "$MACOS_DIR/$EXEC_NAME"
 
 if [ -f "$ICON_SRC" ]; then
   cp "$ICON_SRC" "$RESOURCES_DIR/AppIcon.icns"
 fi
 
 cat > "$RESOURCES_DIR/en.lproj/InfoPlist.strings" <<'STRINGS'
-"CFBundleDisplayName" = "QuotaPulse";
-"CFBundleName" = "QuotaPulse";
+"CFBundleDisplayName" = "Token Monitor";
+"CFBundleName" = "Token Monitor";
 STRINGS
 
 cat > "$RESOURCES_DIR/zh_CN.lproj/InfoPlist.strings" <<'STRINGS'
-"CFBundleDisplayName" = "额度脉搏";
-"CFBundleName" = "额度脉搏";
+"CFBundleDisplayName" = "Token Monitor";
+"CFBundleName" = "Token Monitor";
 STRINGS
 
 cat > "$CONTENTS_DIR/Info.plist" <<'PLIST'
@@ -52,13 +53,13 @@ cat > "$CONTENTS_DIR/Info.plist" <<'PLIST'
   <key>CFBundleDevelopmentRegion</key>
   <string>zh_CN</string>
   <key>CFBundleDisplayName</key>
-  <string>QuotaPulse</string>
+  <string>Token Monitor</string>
   <key>CFBundleExecutable</key>
-  <string>QuotaPulse</string>
+  <string>TokenMonitor</string>
   <key>CFBundleIconFile</key>
   <string>AppIcon</string>
   <key>CFBundleIdentifier</key>
-  <string>com.listenergao.quotapulse</string>
+  <string>com.listenergao.token-monitor</string>
   <key>CFBundleInfoDictionaryVersion</key>
   <string>6.0</string>
   <key>CFBundleLocalizations</key>
@@ -67,7 +68,7 @@ cat > "$CONTENTS_DIR/Info.plist" <<'PLIST'
     <string>en</string>
   </array>
   <key>CFBundleName</key>
-  <string>QuotaPulse</string>
+  <string>Token Monitor</string>
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>

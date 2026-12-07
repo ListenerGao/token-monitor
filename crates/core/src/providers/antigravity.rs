@@ -415,7 +415,7 @@ fn invoke_agy_statusline_cli(
         .map(|d| d.as_nanos())
         .unwrap_or(0);
     let tmp_dir = std::env::temp_dir().join(format!(
-        "quotapulse-agy-{}-{nanos}",
+        "token-monitor-agy-{}-{nanos}",
         std::process::id()
     ));
     fs::create_dir_all(&tmp_dir).map_err(|e| format!("无法创建临时目录: {e}"))?;

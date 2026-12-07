@@ -1,5 +1,5 @@
 [package]
-name = "model-quota-core"
+name = "token-monitor-core"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

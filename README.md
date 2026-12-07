@@ -1,8 +1,8 @@
-# model-quota-dashboard
+# token-monitor
 
-基于 Rust 与 [Rune](https://github.com/anomalyco/rune) 构建的 macOS 菜单栏 AI 模型额度看板：常驻顶部菜单栏一眼查看剩余总量，点击展开弹窗查看不同模型的剩余额度进度与重置倒计时。
+**Token Monitor** 是基于 Rust 与 [Rune](https://github.com/anomalyco/rune) 构建的 macOS 菜单栏 AI 模型额度与 Token 监控看板：常驻顶部菜单栏一眼查看剩余总量，点击展开弹窗查看不同模型的剩余额度进度、重置倒计时与今日 Token 用量。
 
-![QuotaPulse 菜单栏看板的浅色与深色外观，示例数据](assets/popover-preview.png)
+![Token Monitor 菜单栏看板的浅色与深色外观，示例数据](assets/popover-preview.png)
 
 ## 核心功能
 
@@ -16,14 +16,14 @@
 运行前提：macOS 14+，已安装 Rust (`rustc` / `cargo`) 与 Xcode Command Line Tools。
 
 ```bash
-cargo run -p model-quota-app
+cargo run -p token-monitor-app
 ```
 
-打包并安装到「应用程序」（`/Applications/QuotaPulse.app`，中文显示名「额度脉搏」）：
+打包并安装到「应用程序」（`/Applications/Token Monitor.app`）：
 
 ```bash
 ./scripts/bundle-macos.sh --install
-open /Applications/QuotaPulse.app
+open "/Applications/Token Monitor.app"
 ```
 
 ## 使用说明
@@ -31,26 +31,26 @@ open /Applications/QuotaPulse.app
 一键检测本机 Codex 与 Antigravity 实时采集结果（JSON 输出）：
 
 ```bash
-cargo run -p model-quota-app -- --probe
+cargo run -p token-monitor-app -- --probe
 ```
 
 开发调试时启动并直接展开面板（默认仅驻留菜单栏，点击图标展开）：
 
 ```bash
-cargo run -p model-quota-app -- --open
+cargo run -p token-monitor-app -- --open
 ```
 
 无头渲染预览（供开发与视觉回归自检）：
 
 ```bash
-cargo run -p model-quota-app -- --snap .tmp/verify/popover-dark.png --scene dark
-cargo run -p model-quota-app -- --snap .tmp/verify/popover-light.png --scene light
+cargo run -p token-monitor-app -- --snap .tmp/verify/popover-dark.png --scene dark
+cargo run -p token-monitor-app -- --snap .tmp/verify/popover-light.png --scene light
 ```
 
 运行核心库单元测试：
 
 ```bash
-cargo test -p model-quota-core
+cargo test -p token-monitor-core
 ```
 
 ## 相关文档

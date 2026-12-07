@@ -1,6 +1,6 @@
 use std::process::Command;
 
-use model_quota_core::{AlertEvent, QuotaSeverity};
+use token_monitor_core::{AlertEvent, QuotaSeverity};
 use rune::TrayIcon;
 
 /// Renders a 44×44 (2× for 22 pt macOS menu bar) open dial icon.
@@ -29,7 +29,7 @@ pub fn send_alert_notification(alert: &AlertEvent) {
             QuotaSeverity::Warning => "低额度预警",
             _ => "额度提醒",
         };
-        let title = format!("QuotaPulse · {level}");
+        let title = format!("Token Monitor · {level}");
         let body = format!(
             "{} 当前仅剩 {:.0}%，建议关注重置倒计时或切换模型",
             alert.display_name,

@@ -1,5 +1,5 @@
 use chrono::Local;
-use model_quota_core::{
+use token_monitor_core::{
     AggregationMode, DataSourceKind, ProviderQuota, QuotaSeverity, QuotaWindow, format_countdown,
     format_tokens,
 };
@@ -143,9 +143,9 @@ fn header_bar(s: &UiState, p: &Palette) -> El {
         .center_y()
         .gap(8.0)
         .border_sides([0.0, 0.0, 1.0, 0.0], p.card_border)
-        .child(text("QuotaPulse").font(FONT_TITLE).color(p.text))
+        .child(text("Token Monitor").font(FONT_TITLE).color(p.text))
         .child(
-            text(if settings { "设置" } else { "额度脉搏" })
+            text(if settings { "设置" } else { "额度与用量" })
                 .grow(1.0)
                 .font(FONT_CAPTION)
                 .color(p.text_muted),

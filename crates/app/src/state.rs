@@ -3,7 +3,7 @@ use std::sync::mpsc::Sender;
 use std::sync::{Arc, OnceLock};
 
 use chrono::{DateTime, Duration, Utc};
-use model_quota_core::{
+use token_monitor_core::{
     AggregationMode, AppConfig, DashboardSummary, DataSourceKind, ManualCalibration,
     ProviderQuota, QuotaSeverity, QuotaWindow,
 };
@@ -100,7 +100,7 @@ impl UiState {
         } else {
             // Preview scenes have no worker and aggregate their fixture data locally.
             let config = AppConfig { aggregation_mode: mode, ..AppConfig::default() };
-            self.summary = model_quota_core::aggregate_dashboard(
+            self.summary = token_monitor_core::aggregate_dashboard(
                 std::mem::take(&mut self.summary.providers),
                 &config,
                 self.summary.refreshed_at,

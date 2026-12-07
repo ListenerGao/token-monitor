@@ -75,7 +75,7 @@ static void tick(void) {
             case 1:
                 checkingOpen = NO;
                 other = [[NSWindow alloc] initWithContentRect:NSMakeRect(50,50,120,60) styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
-                other.title = @"QuotaPulse 焦点测试";
+                other.title = @"Token Monitor 焦点测试";
                 [other makeKeyAndOrderFront:nil];
                 break;
             default:

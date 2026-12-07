@@ -12,7 +12,7 @@ use std::sync::{Arc, OnceLock, Weak};
 use std::time::Duration;
 
 use chrono::Utc;
-use model_quota_core::{
+use token_monitor_core::{
     AggregationMode, AppConfig, DashboardController, DashboardSummary, RefreshReason,
     default_app_data_dir,
 };
@@ -87,7 +87,7 @@ fn main() {
         ],
         on_key: Some(on_key),
         ..AppSpec::new(
-            "QuotaPulse · 额度脉搏",
+            "Token Monitor",
             (POPOVER_W, POPOVER_H),
             default_init,
             view::view,
@@ -137,11 +137,11 @@ fn main() {
         let initial_mode = initial_config.aggregation_mode;
         handle.update(move |s, _| {
             let tray_spec = TraySpec::new(
-                "com.listenergao.quotapulse",
-                "QuotaPulse",
+                "com.listenergao.token-monitor",
+                "Token Monitor",
                 build_tray_icon(s.summary.headline_percent, s.summary.severity),
             )
-            .tooltip("QuotaPulse · 点击展开明细")
+            .tooltip("Token Monitor · 点击展开明细")
             .menu(build_tray_menu(initial_mode, start_open));
 
             let weak_tray = Arc::downgrade(&s.tray);
@@ -172,7 +172,7 @@ fn main() {
                     let title = s.summary.menu_bar_title();
                     tray.set_title(title.clone());
                     tray.set_tooltip(format!(
-                        "QuotaPulse · {} {}",
+                        "Token Monitor · {} {}",
                         s.summary.aggregation_mode.label(),
                         title
                     ));
@@ -181,7 +181,7 @@ fn main() {
                     let _ = s.tray.set(tray);
                 }
                 Err(err) => {
-                    eprintln!("model-quota-app: tray unavailable: {err}");
+                    eprintln!("token-monitor-app: tray unavailable: {err}");
                 }
             }
         });
@@ -328,7 +328,7 @@ fn run_refresh(ctrl: &mut DashboardController, reason: RefreshReason, handle: &A
     match ctrl.refresh(reason, now) {
         Ok((summary, alerts)) => publish_summary(summary, &alerts, handle),
         Err(err) => {
-            eprintln!("model-quota-app: refresh failed: {err}");
+            eprintln!("token-monitor-app: refresh failed: {err}");
             handle.update(|s, _| {
                 s.is_refreshing = false;
             });
@@ -338,7 +338,7 @@ fn run_refresh(ctrl: &mut DashboardController, reason: RefreshReason, handle: &A
 
 fn publish_summary(
     summary: DashboardSummary,
-    alerts: &[model_quota_core::AlertEvent],
+    alerts: &[token_monitor_core::AlertEvent],
     handle: &AppHandle<UiState>,
 ) {
     let now = Utc::now();
@@ -349,7 +349,7 @@ fn publish_summary(
             tray.set_title(title.clone());
             let _ = tray.set_icon(build_tray_icon(summary.headline_percent, summary.severity));
             tray.set_tooltip(format!(
-                "QuotaPulse · {} {}",
+                "Token Monitor · {} {}",
                 summary.aggregation_mode.label(),
                 title
             ));
@@ -390,6 +390,6 @@ fn build_tray_menu(mode: AggregationMode, is_open: bool) -> Vec<TrayItem> {
             mode == AggregationMode::Minimum,
         ),
         TrayItem::Separator,
-        TrayItem::action("quit", "退出 QuotaPulse"),
+        TrayItem::action("quit", "退出 Token Monitor"),
     ]
 }

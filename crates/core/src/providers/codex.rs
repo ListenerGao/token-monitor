@@ -337,7 +337,7 @@ fn invoke_codex_rate_limits_rpc(
     let mut stdin_guard = child.stdin.take();
     if let Some(stdin) = stdin_guard.as_mut() {
         let requests = concat!(
-            r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientInfo":{"name":"quotapulse","version":"0.1.0"}}}"#,
+            r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientInfo":{"name":"token-monitor","version":"0.1.0"}}}"#,
             "\n",
             r#"{"jsonrpc":"2.0","method":"initialized"}"#,
             "\n",

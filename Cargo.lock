@@ -1696,29 +1696,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "model-quota-app"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "model-quota-core",
- "rune",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "model-quota-core"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "rusqlite",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 2.0.21",
-]
-
-[[package]]
 name = "moxcms"
 version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3599,6 +3576,29 @@ dependencies = [
  "displaydoc",
  "serde_core",
  "zerovec",
+]
+
+[[package]]
+name = "token-monitor-app"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "rune",
+ "serde",
+ "serde_json",
+ "token-monitor-core",
+]
+
+[[package]]
+name = "token-monitor-core"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

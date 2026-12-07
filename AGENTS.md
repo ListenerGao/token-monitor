@@ -1,8 +1,8 @@
-# model-quota-dashboard 项目规范
+# token-monitor 项目规范
 
 ## 项目定位与核心功能
 
-基于 Rust 与 `anomalyco/rune` 构建的 macOS 菜单栏 AI 模型额度看板，常驻顶部菜单栏展示综合剩余额度，点击展开弹窗查看各模型剩余百分比与重置倒计时，并预留多模型扩展与按天 / 按项目复盘口子。
+**Token Monitor** 是基于 Rust 与 `anomalyco/rune` 构建的 macOS 菜单栏 AI 模型额度与 Token 监控看板，常驻顶部菜单栏展示综合剩余额度，点击展开弹窗查看各模型剩余百分比、重置倒计时与今日 Token 用量，并预留多模型扩展与按天 / 按项目复盘口子。
 
 - 菜单栏常驻（无 Dock 图标）实时显示各模型平均 / 最低剩余百分比，点击弹出毛玻璃看板查看明细与重置倒计时
 - 首批支持 Codex 与 Antigravity 订阅套餐（均优先直连官方 CLI：`codex app-server` 与 `agy --settings` `statusLine` / `-p=/usage`，实时展示脱敏账号、套餐类型与各窗口剩余额度，离线自动回退至本地会话日志与手动校准）
@@ -11,12 +11,12 @@
 ## 核心目录结构
 
 ```text
-model-quota-dashboard/
+token-monitor/
 ├── crates/
 │   ├── core/              # 领域模型、QuotaProvider Trait、Codex / Antigravity 适配器、SQLite 与聚合调度
 │   └── app/               # Rune 原生 UI、macOS Tray 菜单栏与毛玻璃弹窗面板
 ├── assets/                # 应用图标原图与 macOS AppIcon.icns
-├── scripts/               # 本地 .app 打包与安装脚本（QuotaPulse.app）
+├── scripts/               # 本地 .app 打包与安装脚本（Token Monitor.app）
 └── docs/                  # 现行产品与架构文档
 ```
 
@@ -42,18 +42,18 @@ model-quota-dashboard/
 安装与开发启动：
 
 ```bash
-cargo run -p model-quota-app
+cargo run -p token-monitor-app
 ```
 
 日常局部改动（定向快验）：
 
 ```bash
-cargo test -p model-quota-core
+cargo test -p token-monitor-core
 ```
 
 跨模块核心改动或发布前（全量校验）：
 
 ```bash
 cargo test --workspace
-cargo run -p model-quota-app -- --snap .tmp/verify/popover-dark.png --scene dark
+cargo run -p token-monitor-app -- --snap .tmp/verify/popover-dark.png --scene dark
 ```

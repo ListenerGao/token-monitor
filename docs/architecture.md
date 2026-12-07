@@ -4,8 +4,8 @@
 
 项目采用 Rust Cargo Workspace，严格隔离核心逻辑与 GUI 展示：
 
-- **`crates/core`（`model-quota-core`）**：纯业务逻辑，不依赖 Rune 或任何图形库，包含领域模型、插件化 `QuotaProvider` Trait、Codex / Antigravity 适配器、SQLite 持久化、菜单栏聚合器与刷新调度器。
-- **`crates/app`（`model-quota-app`）**：基于 `anomalyco/rune` 的 macOS 原生菜单栏常驻应用，负责 `NSStatusBar` 托盘图标/标题、点击定位无边框毛玻璃弹窗、设置与手动校准表单，以及低额度系统通知。
+- **`crates/core`（`token-monitor-core`）**：纯业务逻辑，不依赖 Rune 或任何图形库，包含领域模型、插件化 `QuotaProvider` Trait、Codex / Antigravity 适配器、SQLite 持久化、菜单栏聚合器与刷新调度器。
+- **`crates/app`（`token-monitor-app`）**：基于 `anomalyco/rune` 的 macOS 原生菜单栏常驻应用，负责 `NSStatusBar` 托盘图标/标题、点击定位无边框毛玻璃弹窗、设置与手动校准表单，以及低额度系统通知。
 
 ## 2. 数据源分级策略
 
@@ -30,7 +30,7 @@
 
 ### 3.2 按天 / 按项目 Token 与费用复盘口子
 
-本地 SQLite（`~/Library/Application Support/model-quota-dashboard/quota.db`）已内置两张核心表及聚合查询接口：
+本地 SQLite（`~/Library/Application Support/token-monitor/quota.db`，首次启动自动平滑迁移旧版 `model-quota-dashboard` 目录）已内置两张核心表及聚合查询接口：
 
 - `quota_snapshots`：记录每次刷新的额度快照，支撑后续历史趋势图
 - `usage_events`：以确定性 `event_uid` 去重落盘每次请求的 `timestamp`、`day_utc`、`provider_id`、`model_id`、`project_path`、`input_tokens`、`output_tokens`、`cache_tokens`、`estimated_cost_usd`

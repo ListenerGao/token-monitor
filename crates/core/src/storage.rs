@@ -19,23 +19,42 @@ pub enum StorageError {
     Json(#[from] serde_json::Error),
 }
 
-/// Returns the default macOS application data directory (`~/Library/Application Support/model-quota-dashboard`).
+/// Returns the default macOS application data directory (`~/Library/Application Support/token-monitor`),
+/// transparently migrating the legacy `model-quota-dashboard` directory on first launch when present.
 pub fn default_app_data_dir() -> PathBuf {
     if let Ok(home) = std::env::var("HOME") {
         let base = PathBuf::from(home);
         #[cfg(target_os = "macos")]
         {
-            return base
-                .join("Library")
-                .join("Application Support")
-                .join("model-quota-dashboard");
+            let support = base.join("Library").join("Application Support");
+            return resolve_data_dir_with_legacy(
+                support.join("token-monitor"),
+                support.join("model-quota-dashboard"),
+            );
         }
         #[cfg(not(target_os = "macos"))]
         {
-            return base.join(".config").join("model-quota-dashboard");
+            let cfg = base.join(".config");
+            return resolve_data_dir_with_legacy(
+                cfg.join("token-monitor"),
+                cfg.join("model-quota-dashboard"),
+            );
         }
     }
-    PathBuf::from(".model-quota-dashboard")
+    resolve_data_dir_with_legacy(
+        PathBuf::from(".token-monitor"),
+        PathBuf::from(".model-quota-dashboard"),
+    )
+}
+
+fn resolve_data_dir_with_legacy(new_dir: PathBuf, legacy_dir: PathBuf) -> PathBuf {
+    if !new_dir.exists() && legacy_dir.is_dir() {
+        if fs::rename(&legacy_dir, &new_dir).is_ok() {
+            return new_dir;
+        }
+        return legacy_dir;
+    }
+    new_dir
 }
 
 /// Reserved credential store interface for future API-key providers (backed by macOS Keychain).
@@ -337,5 +356,19 @@ mod tests {
         let by_proj = store.project_usage_summary(now, 7).unwrap();
         assert_eq!(by_proj.len(), 1);
         assert_eq!(by_proj[0].project_path, "/tmp/my-repo");
+    }
+
+    #[test]
+    fn migrates_legacy_data_dir_when_new_dir_is_absent() {
+        let root = TempDir::new().unwrap();
+        let legacy = root.path().join("model-quota-dashboard");
+        let current = root.path().join("token-monitor");
+        fs::create_dir_all(&legacy).unwrap();
+        fs::write(legacy.join("config.json"), "{}").unwrap();
+
+        let resolved = resolve_data_dir_with_legacy(current.clone(), legacy.clone());
+        assert_eq!(resolved, current);
+        assert!(current.join("config.json").is_file());
+        assert!(!legacy.exists());
     }
 }
