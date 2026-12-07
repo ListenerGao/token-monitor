@@ -15,7 +15,7 @@ pub fn build_tray_icon(remaining_percent: Option<f64>, severity: QuotaSeverity) 
         QuotaSeverity::Normal | QuotaSeverity::Unknown => ([240_u8, 240, 240], true),
     };
 
-    let track_alpha = if remaining_percent.is_some() { 0.28 } else { 0.52 };
+    let track_alpha = if remaining_percent.is_some() { 0.36 } else { 0.65 };
     let pixels = crate::gauge::render(SIZE, remaining_percent, rgb, rgb, track_alpha);
     TrayIcon::rgba(SIZE, SIZE, pixels).template(is_template)
 }
