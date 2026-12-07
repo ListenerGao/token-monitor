@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 use crate::model::{
     AppConfig, DataSourceKind, ProviderQuota, QuotaWindow, UsageEvent, format_tokens,
-    mask_account_label,
+    is_displayable_model_id, mask_account_label, rank_active_models,
 };
 use crate::provider::{ProviderContext, ProviderOutput, QuotaProvider};
 
@@ -196,7 +196,7 @@ impl QuotaProvider for AntigravityProvider {
         let brain_dirs = Self::resolve_brain_dirs(ctx.config);
         let transcript_files = collect_recent_transcripts(&brain_dirs, MAX_CONVERSATIONS);
 
-        let mut active_models: BTreeSet<String> = BTreeSet::new();
+        let mut model_stats: BTreeMap<String, (u64, DateTime<Utc>)> = BTreeMap::new();
         let mut usage_events: Vec<UsageEvent> = Vec::new();
         let mut today_tokens: u64 = 0;
         let mut today_requests: u64 = 0;
@@ -211,7 +211,7 @@ impl QuotaProvider for AntigravityProvider {
                 &conv_id,
                 &path,
                 today_date,
-                &mut active_models,
+                &mut model_stats,
                 &mut usage_events,
                 &mut today_tokens,
                 &mut today_requests,
@@ -241,7 +241,7 @@ impl QuotaProvider for AntigravityProvider {
                         source_kind: DataSourceKind::LiveCli,
                         primary_remaining_percent,
                         windows: live.windows,
-                        active_models: active_models.into_iter().collect(),
+                        active_models: rank_active_models(&model_stats),
                         today_tokens,
                         today_requests,
                         updated_at: ctx.now,
@@ -283,7 +283,7 @@ impl QuotaProvider for AntigravityProvider {
                     source_kind: DataSourceKind::Offline,
                     primary_remaining_percent: None,
                     windows: Vec::new(),
-                    active_models: active_models.into_iter().collect(),
+                    active_models: rank_active_models(&model_stats),
                     today_tokens,
                     today_requests,
                     updated_at: ctx.now,
@@ -370,7 +370,7 @@ impl QuotaProvider for AntigravityProvider {
                 source_kind: DataSourceKind::CalibratedTracked,
                 primary_remaining_percent: Some(remaining_percent),
                 windows: vec![window],
-                active_models: active_models.into_iter().collect(),
+                active_models: rank_active_models(&model_stats),
                 today_tokens,
                 today_requests,
                 updated_at: ctx.now,
@@ -788,7 +788,7 @@ fn parse_antigravity_transcript(
     conv_id: &str,
     path: &Path,
     today_date: chrono::NaiveDate,
-    active_models: &mut BTreeSet<String>,
+    model_stats: &mut BTreeMap<String, (u64, DateTime<Utc>)>,
     usage_events: &mut Vec<UsageEvent>,
     today_tokens: &mut u64,
     today_requests: &mut u64,
@@ -825,7 +825,17 @@ fn parse_antigravity_transcript(
             .filter(|s| !s.is_empty())
             .unwrap_or("antigravity-unknown")
             .to_string();
-        active_models.insert(model.clone());
+        if is_displayable_model_id(&model) {
+            model_stats
+                .entry(model.clone())
+                .and_modify(|(count, last_seen)| {
+                    *count = count.saturating_add(1);
+                    if ts > *last_seen {
+                        *last_seen = ts;
+                    }
+                })
+                .or_insert((1, ts));
+        }
 
         let input_tokens = val.get("input_tokens").and_then(Value::as_u64).unwrap_or(0);
         let output_tokens = val.get("output_tokens").and_then(Value::as_u64).unwrap_or(0);
@@ -945,6 +955,16 @@ mod tests {
             r#"{{"type":"PLANNER_RESPONSE","created_at":"2026-12-01T09:15:00Z","model":"gemini-4-neon-high","input_tokens":150000,"output_tokens":50000,"cache_read_tokens":0,"step_index":2}}"#
         )
         .unwrap();
+        writeln!(
+            f,
+            r#"{{"type":"PLANNER_RESPONSE","created_at":"2026-12-01T09:20:00Z","model":"MODEL_PLACEHOLDER_M532","input_tokens":2000,"output_tokens":500,"cache_read_tokens":0,"step_index":3}}"#
+        )
+        .unwrap();
+        writeln!(
+            f,
+            r#"{{"type":"PLANNER_RESPONSE","created_at":"2026-12-01T09:25:00Z","model":"","input_tokens":500,"output_tokens":0,"cache_read_tokens":0,"step_index":4}}"#
+        )
+        .unwrap();
 
         let cal_time = DateTime::parse_from_rfc3339("2026-12-01T09:00:00Z")
             .unwrap()
@@ -975,10 +995,11 @@ mod tests {
             force_cli_probe: false,
         });
         assert_eq!(out.quota.source_kind, DataSourceKind::CalibratedTracked);
-        assert_eq!(out.quota.primary_remaining_percent, Some(70.0));
-        assert_eq!(out.quota.today_tokens, 300_000);
-        assert_eq!(out.quota.today_requests, 2);
-        assert_eq!(out.usage_events.len(), 2);
+        assert_eq!(out.quota.active_models, vec!["gemini-4-neon-high".to_string()]);
+        assert!((out.quota.primary_remaining_percent.unwrap() - 69.85).abs() < 0.01);
+        assert_eq!(out.quota.today_tokens, 303_000);
+        assert_eq!(out.quota.today_requests, 4);
+        assert_eq!(out.usage_events.len(), 4);
     }
 
     #[test]

@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
@@ -10,7 +10,8 @@ use chrono::{DateTime, Duration, TimeZone, Utc};
 use serde_json::Value;
 
 use crate::model::{
-    AppConfig, DataSourceKind, ProviderQuota, QuotaWindow, UsageEvent, mask_account_label,
+    AppConfig, DataSourceKind, ProviderQuota, QuotaWindow, UsageEvent, is_displayable_model_id,
+    mask_account_label, rank_active_models,
 };
 use crate::provider::{ProviderContext, ProviderOutput, QuotaProvider};
 
@@ -152,7 +153,7 @@ impl QuotaProvider for CodexProvider {
     fn collect(&self, ctx: &ProviderContext<'_>) -> ProviderOutput {
         // Always scan local rollout logs for today's token/project usage events and offline fallback.
         let mut log_buckets: BTreeMap<String, RateLimitBucket> = BTreeMap::new();
-        let mut active_models: BTreeSet<String> = BTreeSet::new();
+        let mut model_stats: BTreeMap<String, (u64, DateTime<Utc>)> = BTreeMap::new();
         let mut usage_events: Vec<UsageEvent> = Vec::new();
         let mut today_tokens: u64 = 0;
         let mut today_requests: u64 = 0;
@@ -178,7 +179,7 @@ impl QuotaProvider for CodexProvider {
                     file_mtime,
                     today_start,
                     &mut log_buckets,
-                    &mut active_models,
+                    &mut model_stats,
                     &mut usage_events,
                     &mut today_tokens,
                     &mut today_requests,
@@ -218,7 +219,7 @@ impl QuotaProvider for CodexProvider {
                         source_kind: DataSourceKind::Offline,
                         primary_remaining_percent: None,
                         windows: Vec::new(),
-                        active_models: active_models.into_iter().collect(),
+                        active_models: rank_active_models(&model_stats),
                         today_tokens,
                         today_requests,
                         updated_at: ctx.now,
@@ -305,7 +306,7 @@ impl QuotaProvider for CodexProvider {
                 source_kind,
                 primary_remaining_percent,
                 windows,
-                active_models: active_models.into_iter().collect(),
+                active_models: rank_active_models(&model_stats),
                 today_tokens,
                 today_requests,
                 updated_at: ctx.now,
@@ -550,7 +551,7 @@ fn parse_codex_session_file(
     fallback_ts: DateTime<Utc>,
     today_date: chrono::NaiveDate,
     buckets: &mut BTreeMap<String, RateLimitBucket>,
-    active_models: &mut BTreeSet<String>,
+    model_stats: &mut BTreeMap<String, (u64, DateTime<Utc>)>,
     usage_events: &mut Vec<UsageEvent>,
     today_tokens: &mut u64,
     today_requests: &mut u64,
@@ -596,7 +597,23 @@ fn parse_codex_session_file(
                     && !model.is_empty()
                 {
                     current_model = Some(model.to_string());
-                    active_models.insert(model.to_string());
+                    if is_displayable_model_id(model) {
+                        let ts = val
+                            .get("timestamp")
+                            .and_then(Value::as_str)
+                            .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
+                            .map(|dt| dt.with_timezone(&Utc))
+                            .unwrap_or(fallback_ts);
+                        model_stats
+                            .entry(model.to_string())
+                            .and_modify(|(count, last_seen)| {
+                                *count = count.saturating_add(1);
+                                if ts > *last_seen {
+                                    *last_seen = ts;
+                                }
+                            })
+                            .or_insert((1, ts));
+                    }
                 }
             }
             "event_msg" => {

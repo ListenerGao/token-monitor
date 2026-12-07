@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use chrono::{DateTime, Duration, Utc};
@@ -361,6 +362,39 @@ pub fn format_tokens(tokens: u64) -> String {
     }
 }
 
+/// Returns whether a raw model identifier from local logs is suitable for display in UI cards.
+///
+/// Filters out empty names, backend internal placeholder enums (e.g. `MODEL_PLACEHOLDER_M532`),
+/// and fallback `*-unknown` placeholders while keeping usage accounting untouched.
+pub fn is_displayable_model_id(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.starts_with("model_placeholder_") || lower == "unknown" || lower.ends_with("-unknown")
+    {
+        return false;
+    }
+    true
+}
+
+/// Orders displayable active models by usage count descending, then most recent timestamp
+/// descending, then lexicographically for determinism.
+pub fn rank_active_models(stats: &BTreeMap<String, (u64, DateTime<Utc>)>) -> Vec<String> {
+    let mut items: Vec<(&String, u64, DateTime<Utc>)> = stats
+        .iter()
+        .filter(|(name, _)| is_displayable_model_id(name))
+        .map(|(name, (count, last_seen))| (name, *count, *last_seen))
+        .collect();
+    items.sort_by(|a, b| {
+        b.1.cmp(&a.1)
+            .then_with(|| b.2.cmp(&a.2))
+            .then_with(|| a.0.cmp(b.0))
+    });
+    items.into_iter().map(|(name, _, _)| name.clone()).collect()
+}
+
 /// Masks an email or account identifier for safe display and persistence
 /// (e.g. `hnthgys@gmail.com` -> `hn***s@gmail.com`).
 pub fn mask_account_label(raw: &str) -> String {
@@ -469,5 +503,37 @@ mod tests {
         assert_eq!(mask_account_label("xy"), "x***");
         assert_eq!(mask_account_label("z"), "*");
         assert_eq!(mask_account_label("   "), "");
+    }
+
+    #[test]
+    fn filters_placeholder_models_and_ranks_by_frequency_then_recency() {
+        assert!(!is_displayable_model_id("MODEL_PLACEHOLDER_M532"));
+        assert!(!is_displayable_model_id("model_placeholder_test"));
+        assert!(!is_displayable_model_id("antigravity-unknown"));
+        assert!(!is_displayable_model_id("codex-unknown"));
+        assert!(!is_displayable_model_id("unknown"));
+        assert!(!is_displayable_model_id("  "));
+        assert!(is_displayable_model_id("gemini-4-neon-high"));
+        assert!(is_displayable_model_id("gpt-6.2-sol"));
+
+        let t1 = DateTime::parse_from_rfc3339("2026-12-01T08:00:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        let t2 = t1 + Duration::hours(2);
+        let mut stats = BTreeMap::new();
+        stats.insert("MODEL_PLACEHOLDER_M532".to_string(), (99, t2));
+        stats.insert("antigravity-unknown".to_string(), (50, t2));
+        stats.insert("gemini-3.8-flash-medium".to_string(), (10, t2));
+        stats.insert("gemini-4-neon-high".to_string(), (100, t1));
+        stats.insert("gemini-4-hydrogen-tiered-high".to_string(), (10, t1));
+
+        assert_eq!(
+            rank_active_models(&stats),
+            vec![
+                "gemini-4-neon-high".to_string(),
+                "gemini-3.8-flash-medium".to_string(),
+                "gemini-4-hydrogen-tiered-high".to_string(),
+            ]
+        );
     }
 }
