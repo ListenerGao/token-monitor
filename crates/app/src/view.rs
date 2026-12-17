@@ -1,21 +1,24 @@
 use chrono::Local;
-use token_monitor_core::{
-    DataSourceKind, ProviderQuota, QuotaSeverity, QuotaWindow, format_countdown, format_tokens,
-};
 use rune::tok::{TextStyle, motion, radius, space};
 use rune::{
     Color, Cx, El, ScrollSpec, SystemMaterial, TextEdit, Tx, col, el, oklch, row, text, text_input,
 };
+use token_monitor_core::{
+    DataSourceKind, ProviderQuota, QuotaSeverity, QuotaWindow, format_countdown, format_tokens,
+};
 
 use crate::state::{ActiveTab, AppCommand, UiState};
 
-const FONT_HEADLINE: TextStyle = TextStyle::new(29.0, 650.0).features("'tnum' 1");
-const FONT_TITLE: TextStyle = TextStyle::new(15.0, 650.0);
-const FONT_LABEL: TextStyle = TextStyle::new(13.0, 500.0);
-const FONT_BODY: TextStyle = TextStyle::new(12.5, 400.0);
-const FONT_CAPTION: TextStyle = TextStyle::new(11.5, 400.0).features("'tnum' 1");
-const FONT_PLAN: TextStyle = TextStyle::new(11.0, 600.0);
-const FONT_BADGE: TextStyle = TextStyle::new(10.5, 500.0);
+// Display & brand scale (above-the-fold architectural anchors).
+const FONT_HERO: TextStyle = TextStyle::new(32.0, 700.0).features("'tnum' 1");
+const FONT_BRAND: TextStyle = TextStyle::new(15.5, 700.0);
+
+// Strict 3-step body scale differentiated by weight and color.
+const FONT_SECTION: TextStyle = TextStyle::new(14.0, 650.0);
+const FONT_BODY: TextStyle = TextStyle::new(12.5, 450.0);
+const FONT_VALUE: TextStyle = TextStyle::new(12.5, 600.0).features("'tnum' 1");
+const FONT_META: TextStyle = TextStyle::new(11.0, 450.0).features("'tnum' 1");
+const FONT_META_STRONG: TextStyle = TextStyle::new(11.0, 600.0).features("'tnum' 1");
 
 struct Palette {
     surface: Color,
@@ -31,60 +34,66 @@ struct Palette {
     red: Color,
     accent: Color,
     accent_bg: Color,
-    badge_live_bg: Color,
-    badge_cal_bg: Color,
+    amber_bg: Color,
     on_accent: Color,
     hover: Color,
+    seg_trough: Color,
+    seg_active: Color,
+    switch_knob: Color,
 }
 
 fn palette(dark: bool) -> Palette {
     if dark {
         Palette {
-            surface: oklch(0.225, 0.010, 155.0),
-            card: oklch(0.274, 0.010, 155.0),
-            card_border: oklch(0.355, 0.012, 150.0),
-            subtle_bg: oklch(0.335, 0.012, 150.0),
-            text: oklch(0.95, 0.004, 260.0),
-            text_secondary: oklch(0.75, 0.01, 260.0),
-            text_muted: oklch(0.70, 0.014, 220.0),
-            bar_track: oklch(0.34, 0.015, 220.0),
-            green: oklch(0.80, 0.12, 177.0),
-            amber: oklch(0.78, 0.16, 75.0),
-            red: oklch(0.66, 0.21, 25.0),
-            accent: oklch(0.83, 0.105, 177.0),
-            accent_bg: oklch(0.32, 0.045, 177.0),
-            badge_live_bg: oklch(0.30, 0.034, 177.0),
-            badge_cal_bg: oklch(0.29, 0.06, 75.0),
-            on_accent: oklch(0.22, 0.03, 177.0),
-            hover: oklch(0.39, 0.014, 150.0),
+            surface: oklch(0.185, 0.008, 252.0),
+            card: oklch(0.232, 0.009, 252.0),
+            card_border: oklch(0.312, 0.010, 250.0),
+            subtle_bg: oklch(0.278, 0.010, 250.0),
+            text: oklch(0.96, 0.004, 250.0),
+            text_secondary: oklch(0.78, 0.009, 250.0),
+            text_muted: oklch(0.64, 0.010, 248.0),
+            bar_track: oklch(0.315, 0.010, 250.0),
+            green: oklch(0.79, 0.13, 172.0),
+            amber: oklch(0.80, 0.155, 76.0),
+            red: oklch(0.68, 0.21, 24.0),
+            accent: oklch(0.81, 0.115, 172.0),
+            accent_bg: oklch(0.285, 0.042, 175.0),
+            amber_bg: oklch(0.29, 0.055, 74.0),
+            on_accent: oklch(0.17, 0.024, 180.0),
+            hover: oklch(0.345, 0.012, 250.0),
+            seg_trough: oklch(0.180, 0.008, 252.0),
+            seg_active: oklch(0.315, 0.011, 250.0),
+            switch_knob: oklch(0.98, 0.002, 250.0),
         }
     } else {
         Palette {
-            surface: oklch(0.962, 0.012, 95.0),
-            card: oklch(0.995, 0.003, 95.0),
-            card_border: oklch(0.885, 0.011, 105.0),
-            subtle_bg: oklch(0.904, 0.014, 128.0),
-            text: oklch(0.18, 0.01, 260.0),
-            text_secondary: oklch(0.42, 0.012, 260.0),
-            text_muted: oklch(0.48, 0.014, 220.0),
-            bar_track: oklch(0.908, 0.010, 128.0),
-            green: oklch(0.48, 0.09, 176.0),
-            amber: oklch(0.51, 0.125, 65.0),
-            red: oklch(0.56, 0.21, 25.0),
-            accent: oklch(0.44, 0.08, 177.0),
-            accent_bg: oklch(0.91, 0.045, 177.0),
-            badge_live_bg: oklch(0.93, 0.032, 177.0),
-            badge_cal_bg: oklch(0.93, 0.05, 75.0),
-            on_accent: oklch(0.99, 0.002, 177.0),
-            hover: oklch(0.86, 0.018, 128.0),
+            surface: oklch(0.968, 0.004, 248.0),
+            card: oklch(0.998, 0.001, 248.0),
+            card_border: oklch(0.902, 0.006, 248.0),
+            subtle_bg: oklch(0.935, 0.006, 248.0),
+            text: oklch(0.165, 0.012, 255.0),
+            text_secondary: oklch(0.39, 0.012, 252.0),
+            text_muted: oklch(0.50, 0.012, 248.0),
+            bar_track: oklch(0.916, 0.007, 248.0),
+            green: oklch(0.49, 0.105, 175.0),
+            amber: oklch(0.54, 0.14, 68.0),
+            red: oklch(0.54, 0.21, 24.0),
+            accent: oklch(0.44, 0.095, 178.0),
+            accent_bg: oklch(0.935, 0.028, 176.0),
+            amber_bg: oklch(0.94, 0.04, 72.0),
+            on_accent: oklch(0.99, 0.002, 180.0),
+            hover: oklch(0.892, 0.009, 248.0),
+            seg_trough: oklch(0.932, 0.006, 248.0),
+            seg_active: oklch(0.998, 0.001, 248.0),
+            switch_knob: oklch(0.998, 0.001, 248.0),
         }
     }
 }
 
-fn color_for_percent(pct: f64, p: &Palette) -> Color {
-    if pct <= 5.0 {
+fn color_for_percent(rem_pct: f64, p: &Palette) -> Color {
+    if rem_pct <= 5.0 {
         p.red
-    } else if pct <= 20.0 {
+    } else if rem_pct <= 20.0 {
         p.amber
     } else {
         p.green
@@ -113,7 +122,7 @@ pub fn view(s: &UiState, cx: &mut Cx<UiState>) -> El {
         .child(
             el().pin(Some(1.0), Some(1.0), Some(1.0), Some(1.0))
                 .radius(13.0)
-                .fill(p.surface.alpha(0.90)),
+                .fill(p.surface.alpha(0.92)),
         )
         .child(header_bar(s, &p))
         .child(
@@ -123,9 +132,9 @@ pub fn view(s: &UiState, cx: &mut Cx<UiState>) -> El {
                 .grow(1.0)
                 .min_h(0.0)
                 .scroll(ScrollSpec::default())
-                .px(16.0)
-                .py(space::S3)
-                .gap(space::S3)
+                .px(14.0)
+                .py(11.0)
+                .gap(10.0)
                 .child(body),
         )
         .child(footer_bar(s, &p))
@@ -133,37 +142,43 @@ pub fn view(s: &UiState, cx: &mut Cx<UiState>) -> El {
 
 fn header_bar(s: &UiState, p: &Palette) -> El {
     let settings = s.active_tab == ActiveTab::Settings;
+    let mut title_group = row()
+        .grow(1.0)
+        .min_w(0.0)
+        .center_y()
+        .gap(8.0)
+        .child(text("Token Monitor").font(FONT_BRAND).color(p.text));
+    if settings {
+        title_group = title_group.child(text("设置").font(FONT_META).color(p.text_muted));
+    }
+
     row()
         .key("header")
         .w_full()
-        .px(16.0)
+        .px(14.0)
         .py(10.0)
         .center_y()
-        .gap(8.0)
+        .gap(6.0)
         .border_sides([0.0, 0.0, 1.0, 0.0], p.card_border)
-        .child(text("Token Monitor").font(FONT_TITLE).color(p.text))
-        .child(
-            text(if settings { "设置" } else { "额度与用量" })
-                .grow(1.0)
-                .font(FONT_CAPTION)
-                .color(p.text_muted),
-        )
-        .child(action_pill(
+        .child(title_group)
+        .child(toolbar_btn(
             "btn-refresh",
             if s.is_refreshing {
                 "刷新中"
             } else {
                 "刷新"
             },
+            false,
             p,
             |s, _| {
                 s.is_refreshing = true;
                 s.send(AppCommand::RefreshNow);
             },
         ))
-        .child(action_pill(
+        .child(toolbar_btn(
             "btn-tab",
-            if settings { "返回看板" } else { "设置" },
+            if settings { "看板" } else { "设置" },
+            settings,
             p,
             |s, _| {
                 s.feedback_banner = None;
@@ -176,8 +191,9 @@ fn header_bar(s: &UiState, p: &Palette) -> El {
 }
 
 fn summary_card(s: &UiState) -> El {
-    let white = oklch(0.98, 0.009, 170.0);
-    let muted = oklch(0.81, 0.029, 175.0);
+    let white = oklch(0.985, 0.004, 240.0);
+    let muted = oklch(0.76, 0.018, 225.0);
+    let divider = oklch(0.38, 0.025, 228.0);
     let summary = &s.summary;
     let requests = summary.total_today_requests();
     let tokens = summary.total_today_tokens();
@@ -194,36 +210,45 @@ fn summary_card(s: &UiState) -> El {
         format_tokens(tokens)
     };
 
-    let (pill_text, pill_bg, pill_fg, reset_accent) = match (summary.severity, summary.bottleneck()) {
-        (QuotaSeverity::Critical, Some(bn)) => (
-            format!("▲ {} 仅剩 {:.0}%", bn.subject_label(), bn.remaining_percent.round()),
-            oklch(0.36, 0.095, 25.0),
-            oklch(0.87, 0.11, 24.0),
-            oklch(0.87, 0.11, 24.0),
-        ),
-        (QuotaSeverity::Warning, Some(bn)) => (
-            format!("▲ {} 仅剩 {:.0}%", bn.subject_label(), bn.remaining_percent.round()),
-            oklch(0.37, 0.072, 75.0),
-            oklch(0.88, 0.115, 80.0),
-            oklch(0.88, 0.115, 80.0),
-        ),
-        (QuotaSeverity::Normal, Some(bn)) => (
-            format!(
-                "● 全部充裕 · 最低 {} {:.0}%",
-                bn.display_name,
-                bn.remaining_percent.round()
-            ),
-            oklch(0.36, 0.052, 181.0),
-            oklch(0.88, 0.095, 173.0),
-            white,
-        ),
-        _ => (
-            "○ 等待额度同步".to_string(),
-            oklch(0.35, 0.032, 185.0),
-            muted,
-            white,
-        ),
-    };
+    let (status_dot, status_text, status_color, reset_accent) =
+        match (summary.severity, summary.bottleneck()) {
+            (QuotaSeverity::Critical, Some(bn)) => {
+                let used = (100.0 - bn.remaining_percent.clamp(0.0, 100.0)).round();
+                let color = oklch(0.84, 0.145, 24.0);
+                (
+                    color,
+                    format!("{} 已用 {:.0}% · 额度告急", bn.subject_label(), used),
+                    color,
+                    color,
+                )
+            }
+            (QuotaSeverity::Warning, Some(bn)) => {
+                let used = (100.0 - bn.remaining_percent.clamp(0.0, 100.0)).round();
+                let color = oklch(0.86, 0.135, 78.0);
+                (
+                    color,
+                    format!(
+                        "{} 已用 {:.0}% · 仅剩 {:.0}%",
+                        bn.subject_label(),
+                        used,
+                        bn.remaining_percent.clamp(0.0, 100.0).round()
+                    ),
+                    color,
+                    color,
+                )
+            }
+            (QuotaSeverity::Normal, Some(bn)) => {
+                let used = (100.0 - bn.remaining_percent.clamp(0.0, 100.0)).round();
+                let dot = oklch(0.80, 0.135, 172.0);
+                (
+                    dot,
+                    format!("状态充裕 · 最高已用 {} {:.0}%", bn.display_name, used),
+                    oklch(0.88, 0.045, 185.0),
+                    white,
+                )
+            }
+            _ => (muted, "等待额度同步".to_string(), muted, white),
+        };
 
     let reset_value = match soonest_reset {
         Some(ts) => format_countdown(Some(ts), s.now),
@@ -240,60 +265,79 @@ fn summary_card(s: &UiState) -> El {
             .w_full()
             .center_y()
             .gap(6.0)
-            .child(text(label).grow(1.0).font(FONT_BADGE).color(muted))
-            .child(text(value).font(FONT_LABEL).color(value_color))
+            .child(text(label).grow(1.0).font(FONT_META).color(muted))
+            .child(text(value).font(FONT_VALUE).color(value_color))
     };
 
-    row()
+    let mut hero_line = row().center_y().gap(6.0).child(
+        text(headline_tokens)
+            .key("headline-tokens")
+            .font(FONT_HERO)
+            .color(white),
+    );
+    if !summary.providers.is_empty() {
+        hero_line = hero_line.child(
+            el().pt(10.0)
+                .child(text("tokens").font(FONT_META).color(muted)),
+        );
+    }
+
+    col()
         .key("summary-card")
         .w_full()
         .px(14.0)
-        .py(11.0)
-        .gap(10.0)
-        .center_y()
+        .py(12.0)
+        .gap(9.0)
         .radius(radius::LG)
-        .gradient(oklch(0.34, 0.052, 186.0), oklch(0.255, 0.035, 202.0))
+        .gradient(oklch(0.255, 0.036, 224.0), oklch(0.178, 0.026, 242.0))
+        .border(1.0, oklch(0.34, 0.036, 224.0))
         .child(
-            col()
-                .grow(1.0)
-                .min_w(0.0)
-                .gap(4.0)
-                .child(text(kicker).font(FONT_BADGE).color(muted))
+            row()
+                .w_full()
+                .center_y()
+                .gap(12.0)
                 .child(
-                    text(headline_tokens)
-                        .key("headline-tokens")
-                        .font(FONT_HEADLINE)
-                        .color(white),
+                    col()
+                        .grow(1.0)
+                        .min_w(0.0)
+                        .gap(2.0)
+                        .child(text(kicker).font(FONT_META).color(muted))
+                        .child(hero_line),
                 )
                 .child(
-                    row().w_full().child(
-                        row()
-                            .key("quota-health-pill")
-                            .h(21.0)
-                            .px(8.0)
-                            .center_y()
-                            .radius(10.5)
-                            .fill(pill_bg)
-                            .child(text(pill_text).font(FONT_BADGE).color(pill_fg)),
-                    ),
+                    col()
+                        .w(116.0)
+                        .pl(12.0)
+                        .gap(7.0)
+                        .border_sides([0.0, 0.0, 0.0, 1.0], divider)
+                        .child(metric(
+                            "今日请求",
+                            if summary.providers.is_empty() {
+                                "--".into()
+                            } else {
+                                requests.to_string()
+                            },
+                            white,
+                        ))
+                        .child(metric("最近重置", reset_value, reset_color)),
                 ),
         )
         .child(
-            col()
-                .w(116.0)
-                .pl(10.0)
-                .gap(8.0)
-                .border_sides([0.0, 0.0, 0.0, 1.0], oklch(0.48, 0.031, 180.0))
-                .child(metric(
-                    "今日请求",
-                    if summary.providers.is_empty() {
-                        "--".into()
-                    } else {
-                        requests.to_string()
-                    },
-                    white,
-                ))
-                .child(metric("最近重置", reset_value, reset_color)),
+            row()
+                .key("quota-health-line")
+                .w_full()
+                .pt(8.0)
+                .border_sides([1.0, 0.0, 0.0, 0.0], divider)
+                .center_y()
+                .gap(7.0)
+                .child(el().w(6.0).h(6.0).radius(3.0).fill(status_dot))
+                .child(
+                    text(status_text)
+                        .grow(1.0)
+                        .truncate()
+                        .font(FONT_META_STRONG)
+                        .color(status_color),
+                ),
         )
 }
 
@@ -301,7 +345,7 @@ fn overview_body(s: &UiState, p: &Palette) -> El {
     let mut stack = col()
         .key("overview-list")
         .w_full()
-        .gap(space::S3)
+        .gap(10.0)
         .child(summary_card(s));
 
     if s.summary.providers.is_empty() {
@@ -309,16 +353,16 @@ fn overview_body(s: &UiState, p: &Palette) -> El {
             col()
                 .key("empty-state")
                 .w_full()
-                .px(16.0)
-                .py(16.0)
+                .px(14.0)
+                .py(14.0)
                 .radius(radius::LG)
                 .fill(p.card)
                 .border(1.0, p.card_border)
-                .gap(6.0)
-                .child(text("正在读取额度…").font(FONT_LABEL).color(p.text))
+                .gap(5.0)
+                .child(text("正在读取额度…").font(FONT_SECTION).color(p.text))
                 .child(
-                    text("首次同步后，这里会显示各模型的额度和重置时间。")
-                        .font(FONT_CAPTION)
+                    text("首次同步后，这里会显示各平台的已用比例与重置倒计时。")
+                        .font(FONT_BODY)
                         .color(p.text_secondary),
                 ),
         );
@@ -333,29 +377,20 @@ fn overview_body(s: &UiState, p: &Palette) -> El {
 }
 
 fn provider_card(provider: &ProviderQuota, s: &UiState, p: &Palette) -> El {
-    let plan_bg = match provider.source_kind {
+    let (plan_bg, plan_fg) = match provider.source_kind {
         DataSourceKind::LiveLocalLog | DataSourceKind::LiveCli | DataSourceKind::LiveApi => {
-            p.badge_live_bg
+            (p.accent_bg, p.accent)
         }
-        DataSourceKind::CalibratedTracked => p.badge_cal_bg,
-        DataSourceKind::Offline => p.subtle_bg,
-    };
-    let plan_fg = match provider.source_kind {
-        DataSourceKind::LiveLocalLog | DataSourceKind::LiveCli | DataSourceKind::LiveApi => p.green,
-        DataSourceKind::CalibratedTracked => p.amber,
-        DataSourceKind::Offline => p.text_muted,
+        DataSourceKind::CalibratedTracked => (p.amber_bg, p.amber),
+        DataSourceKind::Offline => (p.subtle_bg, p.text_muted),
     };
 
-    let (left_pill_text, left_pill_bg, left_pill_fg) =
-        if let Some(account) = provider.account_label.as_deref().filter(|a| !a.is_empty()) {
-            (account.to_string(), p.subtle_bg, p.text_secondary)
-        } else {
-            (
-                provider.source_kind.badge_label().to_string(),
-                p.subtle_bg,
-                p.text_muted,
-            )
-        };
+    let account_meta = provider
+        .account_label
+        .as_deref()
+        .filter(|a| !a.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| provider.source_kind.badge_label().to_string());
 
     let plan_text = provider
         .plan_label
@@ -368,11 +403,11 @@ fn provider_card(provider: &ProviderQuota, s: &UiState, p: &Palette) -> El {
         .key(format!("card-{}", provider.provider_id))
         .w_full()
         .px(14.0)
-        .py(14.0)
+        .py(12.0)
         .radius(radius::LG)
         .fill(p.card)
         .border(1.0, p.card_border)
-        .gap(12.0)
+        .gap(10.0)
         .child(
             row()
                 .key(format!("card-head-{}", provider.provider_id))
@@ -384,37 +419,28 @@ fn provider_card(provider: &ProviderQuota, s: &UiState, p: &Palette) -> El {
                         .grow(1.0)
                         .min_w(0.0)
                         .center_y()
-                        .gap(6.0)
+                        .gap(7.0)
                         .child(
                             text(provider.display_name.clone())
-                                .font(FONT_TITLE)
+                                .font(FONT_SECTION)
                                 .color(p.text),
                         )
                         .child(
-                            row()
+                            text(account_meta)
                                 .min_w(0.0)
-                                .h(19.0)
-                                .px(7.0)
-                                .center()
-                                .radius(9.5)
-                                .fill(left_pill_bg)
-                                .child(
-                                    text(left_pill_text)
-                                        .min_w(0.0)
-                                        .truncate()
-                                        .font(FONT_BADGE)
-                                        .color(left_pill_fg),
-                                ),
+                                .truncate()
+                                .font(FONT_META)
+                                .color(p.text_muted),
                         ),
                 )
                 .child(
                     row()
                         .h(22.0)
-                        .px(8.0)
+                        .px(9.0)
                         .center()
                         .radius(11.0)
                         .fill(plan_bg)
-                        .child(text(plan_text).font(FONT_PLAN).color(plan_fg)),
+                        .child(text(plan_text).font(FONT_META_STRONG).color(plan_fg)),
                 ),
         );
 
@@ -431,14 +457,14 @@ fn provider_card(provider: &ProviderQuota, s: &UiState, p: &Palette) -> El {
                     text(note)
                         .w_full()
                         .wrap()
-                        .font(FONT_CAPTION)
+                        .font(FONT_BODY)
                         .color(p.text_secondary),
                 )
                 .child(if provider.provider_id == "antigravity" {
                     row()
                         .key("cta-calibrate-agy")
                         .role("button")
-                        .h(28.0)
+                        .h(30.0)
                         .px(12.0)
                         .center()
                         .radius(radius::MD)
@@ -449,7 +475,7 @@ fn provider_card(provider: &ProviderQuota, s: &UiState, p: &Palette) -> El {
                         })
                         .child(
                             text("手动校准 Antigravity")
-                                .font(FONT_CAPTION)
+                                .font(FONT_VALUE)
                                 .color(p.accent),
                         )
                 } else {
@@ -457,9 +483,11 @@ fn provider_card(provider: &ProviderQuota, s: &UiState, p: &Palette) -> El {
                 }),
         );
     } else {
+        let mut windows_col = col().w_full().gap(9.0);
         for win in &provider.windows {
-            card = card.child(window_row(win, s, p));
+            windows_col = windows_col.child(window_row(win, s, p));
         }
+        card = card.child(windows_col);
     }
 
     let models_str = if provider.active_models.is_empty() {
@@ -485,15 +513,15 @@ fn provider_card(provider: &ProviderQuota, s: &UiState, p: &Palette) -> El {
         row()
             .key(format!("card-meta-{}", provider.provider_id))
             .w_full()
-            .pt(6.0)
+            .pt(7.0)
             .border_sides([1.0, 0.0, 0.0, 0.0], p.card_border)
             .center_y()
-            .gap(6.0)
+            .gap(8.0)
             .child(
                 text(models_str)
                     .grow(1.0)
                     .truncate()
-                    .font(FONT_BADGE)
+                    .font(FONT_META)
                     .color(p.text_muted),
             )
             .child(
@@ -502,17 +530,36 @@ fn provider_card(provider: &ProviderQuota, s: &UiState, p: &Palette) -> El {
                     provider.today_requests,
                     format_tokens(provider.today_tokens)
                 ))
-                .font(FONT_BADGE)
-                .color(p.text_muted),
+                .font(FONT_META)
+                .color(p.text_secondary),
             ),
     );
 
     card
 }
 
+fn window_used_percent(win: &QuotaWindow) -> f64 {
+    if win.reset_elapsed {
+        0.0
+    } else {
+        (100.0 - win.remaining_percent.clamp(0.0, 100.0)).clamp(0.0, 100.0)
+    }
+}
+
 fn window_row(win: &QuotaWindow, s: &UiState, p: &Palette) -> El {
-    let rem = win.remaining_percent.clamp(0.0, 100.0);
+    let rem = if win.reset_elapsed {
+        100.0
+    } else {
+        win.remaining_percent.clamp(0.0, 100.0)
+    };
+    let used = window_used_percent(win);
+    let used_rounded = used.round();
     let bar_color = color_for_percent(rem, p);
+    let pct_color = if used_rounded <= 0.0 {
+        p.text_muted
+    } else {
+        bar_color
+    };
     let countdown = if win.reset_elapsed {
         "已重置".to_string()
     } else if win.resets_at.is_none() {
@@ -529,7 +576,7 @@ fn window_row(win: &QuotaWindow, s: &UiState, p: &Palette) -> El {
     let mut block = col()
         .key(format!("win-{}", win.id))
         .w_full()
-        .gap(6.0)
+        .gap(5.0)
         .child(
             row()
                 .w_full()
@@ -539,30 +586,36 @@ fn window_row(win: &QuotaWindow, s: &UiState, p: &Palette) -> El {
                     text(win.label.clone())
                         .grow(1.0)
                         .truncate()
-                        .font(FONT_CAPTION)
-                        .color(p.text_secondary),
+                        .font(FONT_BODY)
+                        .color(p.text),
                 )
-                .child(text(countdown).font(FONT_CAPTION).color(p.text_muted))
+                .child(text(countdown).font(FONT_META).color(p.text_muted))
                 .child(
-                    row().w(36.0).justify_end().child(
-                        text(format!("{:.0}%", rem.round()))
-                            .font(FONT_LABEL)
-                            .color(bar_color),
-                    ),
+                    row()
+                        .w(60.0)
+                        .center_y()
+                        .justify_end()
+                        .gap(3.0)
+                        .child(text("已用").font(FONT_META).color(p.text_muted))
+                        .child(
+                            text(format!("{used_rounded:.0}%"))
+                                .font(FONT_VALUE)
+                                .color(pct_color),
+                        ),
                 ),
         )
         .child(
             row()
                 .key(format!("track-{}", win.id))
                 .w_full()
-                .h(4.0)
-                .radius(4.0)
+                .h(5.0)
+                .radius(2.5)
                 .fill(p.bar_track)
                 .child(
                     el().key(format!("fill-{}", win.id))
                         .h_full()
-                        .w_frac((rem / 100.0) as f32)
-                        .radius(4.0)
+                        .w_frac((used / 100.0) as f32)
+                        .radius(2.5)
                         .fill(bar_color)
                         .motion(motion::SNAPPY),
                 ),
@@ -573,7 +626,7 @@ fn window_row(win: &QuotaWindow, s: &UiState, p: &Palette) -> El {
             text(detail.clone())
                 .w_full()
                 .wrap()
-                .font(FONT_BADGE)
+                .font(FONT_META)
                 .color(p.text_muted),
         );
     }
@@ -582,7 +635,7 @@ fn window_row(win: &QuotaWindow, s: &UiState, p: &Palette) -> El {
 }
 
 fn settings_body(s: &UiState, p: &Palette) -> El {
-    let mut stack = col().key("settings-body").w_full().gap(space::S3);
+    let mut stack = col().key("settings-body").w_full().gap(10.0);
 
     if let Some(msg) = &s.feedback_banner {
         stack = stack.child(
@@ -597,53 +650,59 @@ fn settings_body(s: &UiState, p: &Palette) -> El {
                     text(msg.clone())
                         .w_full()
                         .wrap()
-                        .font(FONT_CAPTION)
+                        .font(FONT_BODY)
                         .color(p.accent),
                 ),
         );
     }
 
+    let current_rem = s.cal_remaining_input.text.trim();
+    let current_hours = s.cal_reset_hours_input.text.trim();
+
     stack = stack.child(
         col()
             .key("cal-card")
             .w_full()
-            .px(space::S3)
-            .py(space::S3)
+            .px(14.0)
+            .py(13.0)
             .radius(radius::LG)
             .fill(p.card)
             .border(1.0, p.card_border)
-            .gap(10.0)
-            .child(text("Antigravity 手动校准").font(FONT_TITLE).color(p.text))
+            .gap(11.0)
             .child(
-                text("优先使用官方 CLI 额度。离线时，看板会使用这里的校准值。")
+                col()
                     .w_full()
-                    .wrap()
-                    .font(FONT_BADGE)
-                    .color(p.text_muted),
+                    .gap(3.0)
+                    .child(text("Antigravity 手动校准").font(FONT_SECTION).color(p.text))
+                    .child(
+                        text("优先同步官方 CLI 额度；离线时使用下方校准基准。")
+                            .w_full()
+                            .wrap()
+                            .font(FONT_META)
+                            .color(p.text_muted),
+                    ),
             )
             .child(
                 col()
-                    .gap(5.0)
+                    .gap(6.0)
                     .child(
                         text("当前剩余额度（%）")
-                            .font(FONT_CAPTION)
+                            .font(FONT_META_STRONG)
                             .color(p.text_secondary),
                     )
                     .child(
-                        row()
-                            .w_full()
-                            .gap(6.0)
-                            .child(preset_rem_btn("100%", "100", p))
-                            .child(preset_rem_btn("80%", "80", p))
-                            .child(preset_rem_btn("60%", "60", p))
-                            .child(preset_rem_btn("40%", "40", p))
-                            .child(preset_rem_btn("20%", "20", p)),
+                        segmented_trough(p)
+                            .child(preset_rem_seg("100%", "100", current_rem == "100", p))
+                            .child(preset_rem_seg("80%", "80", current_rem == "80", p))
+                            .child(preset_rem_seg("60%", "60", current_rem == "60", p))
+                            .child(preset_rem_seg("40%", "40", current_rem == "40", p))
+                            .child(preset_rem_seg("20%", "20", current_rem == "20", p)),
                     )
                     .child(
                         el().key("rem-input-box")
                             .w_full()
-                            .h(30.0)
-                            .px(8.0)
+                            .h(32.0)
+                            .px(10.0)
                             .radius(radius::MD)
                             .fill(p.subtle_bg)
                             .border(1.0, p.card_border)
@@ -659,27 +718,25 @@ fn settings_body(s: &UiState, p: &Palette) -> El {
             )
             .child(
                 col()
-                    .gap(5.0)
+                    .gap(6.0)
                     .child(
                         text("距离下次重置（小时）")
-                            .font(FONT_CAPTION)
+                            .font(FONT_META_STRONG)
                             .color(p.text_secondary),
                     )
                     .child(
-                        row()
-                            .w_full()
-                            .gap(6.0)
-                            .child(preset_hours_btn("1h", "1", p))
-                            .child(preset_hours_btn("3h", "3", p))
-                            .child(preset_hours_btn("5h", "5", p))
-                            .child(preset_hours_btn("24h", "24", p))
-                            .child(preset_hours_btn("7d", "168", p)),
+                        segmented_trough(p)
+                            .child(preset_hours_seg("1h", "1", current_hours == "1", p))
+                            .child(preset_hours_seg("3h", "3", current_hours == "3", p))
+                            .child(preset_hours_seg("5h", "5", current_hours == "5", p))
+                            .child(preset_hours_seg("24h", "24", current_hours == "24", p))
+                            .child(preset_hours_seg("7d", "168", current_hours == "168", p)),
                     )
                     .child(
                         el().key("hours-input-box")
                             .w_full()
-                            .h(30.0)
-                            .px(8.0)
+                            .h(32.0)
+                            .px(10.0)
                             .radius(radius::MD)
                             .fill(p.subtle_bg)
                             .border(1.0, p.card_border)
@@ -695,15 +752,17 @@ fn settings_body(s: &UiState, p: &Palette) -> El {
             )
             .child(
                 col()
-                    .gap(5.0)
-                    .child(text("重置周期").font(FONT_CAPTION).color(p.text_secondary))
+                    .gap(6.0)
                     .child(
-                        row()
-                            .w_full()
-                            .gap(6.0)
-                            .child(cycle_btn("5 小时", 300, s.cal_cycle_minutes, p))
-                            .child(cycle_btn("24 小时", 1_440, s.cal_cycle_minutes, p))
-                            .child(cycle_btn("7 天", 10_080, s.cal_cycle_minutes, p)),
+                        text("重置周期")
+                            .font(FONT_META_STRONG)
+                            .color(p.text_secondary),
+                    )
+                    .child(
+                        segmented_trough(p)
+                            .child(cycle_seg("5 小时", 300, s.cal_cycle_minutes, p))
+                            .child(cycle_seg("24 小时", 1_440, s.cal_cycle_minutes, p))
+                            .child(cycle_seg("7 天", 10_080, s.cal_cycle_minutes, p)),
                     ),
             )
             .child(
@@ -711,7 +770,7 @@ fn settings_body(s: &UiState, p: &Palette) -> El {
                     .key("btn-save-cal")
                     .role("button")
                     .w_full()
-                    .h(32.0)
+                    .h(34.0)
                     .center()
                     .radius(radius::MD)
                     .fill(p.accent)
@@ -726,7 +785,7 @@ fn settings_body(s: &UiState, p: &Palette) -> El {
                             s.feedback_banner = Some(err);
                         }
                     })
-                    .child(text("保存校准").font(FONT_LABEL).color(p.on_accent)),
+                    .child(text("保存校准").font(FONT_VALUE).color(p.on_accent)),
             ),
     );
 
@@ -734,58 +793,38 @@ fn settings_body(s: &UiState, p: &Palette) -> El {
         col()
             .key("prefs-card")
             .w_full()
-            .px(space::S3)
-            .py(space::S3)
+            .px(14.0)
+            .py(12.0)
             .radius(radius::LG)
             .fill(p.card)
             .border(1.0, p.card_border)
             .gap(10.0)
-            .child(text("通知设置").font(FONT_TITLE).color(p.text))
+            .child(text("提醒偏好").font(FONT_SECTION).color(p.text))
             .child(
                 row()
                     .w_full()
                     .center_y()
-                    .gap(6.0)
+                    .gap(8.0)
                     .child(
-                        text("低额度通知（20% / 5%）")
+                        col()
                             .grow(1.0)
-                            .font(FONT_CAPTION)
-                            .color(p.text_secondary),
-                    )
-                    .child(
-                        row()
-                            .key("toggle-notify")
-                            .role("button")
-                            .h(24.0)
-                            .px(10.0)
-                            .center()
-                            .radius(12.0)
-                            .fill(if s.notifications_enabled {
-                                p.badge_live_bg
-                            } else {
-                                p.subtle_bg
-                            })
-                            .hover(p.hover)
-                            .on_press(|s: &mut UiState| {
-                                s.notifications_enabled = !s.notifications_enabled;
-                                s.send(AppCommand::ToggleNotifications);
-                            })
+                            .gap(2.0)
+                            .child(text("高负载预警通知").font(FONT_BODY).color(p.text))
                             .child(
-                                text(if s.notifications_enabled {
-                                    "已开启"
-                                } else {
-                                    "已关闭"
-                                })
-                                .font(FONT_BADGE)
-                                .color(
-                                    if s.notifications_enabled {
-                                        p.green
-                                    } else {
-                                        p.text_muted
-                                    },
-                                ),
+                                text("已用达到 80% 与 95% 时发送系统提醒")
+                                    .font(FONT_META)
+                                    .color(p.text_muted),
                             ),
-                    ),
+                    )
+                    .child(toggle_switch(
+                        "toggle-notify",
+                        s.notifications_enabled,
+                        p,
+                        |s: &mut UiState| {
+                            s.notifications_enabled = !s.notifications_enabled;
+                            s.send(AppCommand::ToggleNotifications);
+                        },
+                    )),
             ),
     );
 
@@ -802,95 +841,197 @@ fn footer_bar(s: &UiState, p: &Palette) -> El {
     row()
         .key("footer")
         .w_full()
-        .px(16.0)
+        .px(14.0)
         .py(8.0)
         .border_sides([1.0, 0.0, 0.0, 0.0], p.card_border)
         .center_y()
-        .gap(8.0)
+        .gap(4.0)
         .child(
             text(refreshed_label)
                 .grow(1.0)
-                .font(FONT_BADGE)
+                .font(FONT_META)
                 .color(p.text_muted),
         )
-        .child(action_pill("btn-hide", "隐藏", p, |_, tx| {
+        .child(footer_btn("btn-hide", "隐藏", p, |_, tx| {
             tx.close_window();
         }))
-        .child(action_pill("btn-quit", "退出", p, |_, tx| {
+        .child(footer_btn("btn-quit", "退出", p, |_, tx| {
             tx.quit();
         }))
 }
 
-fn action_pill(
+fn toolbar_btn(
+    key: &'static str,
+    label: &'static str,
+    active: bool,
+    p: &Palette,
+    on_press: impl Fn(&mut UiState, &mut Tx) + 'static,
+) -> El {
+    row()
+        .key(key)
+        .role("button")
+        .label(label)
+        .h(26.0)
+        .px(10.0)
+        .center()
+        .radius(7.0)
+        .fill(if active { p.accent_bg } else { p.subtle_bg })
+        .hover(p.hover)
+        .on_press_tx(on_press)
+        .child(text(label).font(FONT_META_STRONG).color(if active {
+            p.accent
+        } else {
+            p.text_secondary
+        }))
+}
+
+fn footer_btn(
     key: &'static str,
     label: &'static str,
     p: &Palette,
     on_press: impl Fn(&mut UiState, &mut Tx) + 'static,
 ) -> El {
-    const HEIGHT: f32 = 24.0;
     row()
         .key(key)
         .role("button")
         .label(label)
-        .h(HEIGHT)
-        .px(10.0)
+        .h(24.0)
+        .px(8.0)
         .center()
-        .radius(HEIGHT / 2.0)
-        .fill(p.subtle_bg)
-        .hover(p.hover)
+        .radius(6.0)
+        .hover(p.subtle_bg)
         .on_press_tx(on_press)
-        .child(text(label).font(FONT_BADGE).color(p.text_secondary))
+        .child(text(label).font(FONT_META_STRONG).color(p.text_secondary))
 }
 
-fn preset_rem_btn(label: &'static str, value: &'static str, p: &Palette) -> El {
+fn segmented_trough(p: &Palette) -> El {
     row()
-        .key(format!("preset-rem-{value}"))
+        .w_full()
+        .px(2.0)
+        .py(2.0)
+        .gap(2.0)
+        .radius(8.0)
+        .fill(p.seg_trough)
+}
+
+fn segment_item(
+    key: String,
+    label: &'static str,
+    selected: bool,
+    p: &Palette,
+    on_press: impl Fn(&mut UiState) + 'static,
+) -> El {
+    let base = row()
+        .key(key)
         .role("button")
         .grow(1.0)
         .h(24.0)
         .center()
-        .radius(radius::SM)
-        .fill(p.subtle_bg)
-        .hover(p.hover)
-        .on_press(move |s: &mut UiState| {
-            s.cal_remaining_input = TextEdit::new(value);
-        })
-        .child(text(label).font(FONT_BADGE).color(p.text_secondary))
-}
-
-fn preset_hours_btn(label: &'static str, value: &'static str, p: &Palette) -> El {
-    row()
-        .key(format!("preset-hr-{value}"))
-        .role("button")
-        .grow(1.0)
-        .h(24.0)
-        .center()
-        .radius(radius::SM)
-        .fill(p.subtle_bg)
-        .hover(p.hover)
-        .on_press(move |s: &mut UiState| {
-            s.cal_reset_hours_input = TextEdit::new(value);
-        })
-        .child(text(label).font(FONT_BADGE).color(p.text_secondary))
-}
-
-fn cycle_btn(label: &'static str, mins: u32, current: u32, p: &Palette) -> El {
-    let selected = mins == current;
-    row()
-        .key(format!("cycle-{mins}"))
-        .role("button")
-        .grow(1.0)
-        .h(26.0)
-        .center()
-        .radius(radius::SM)
-        .fill(if selected { p.accent_bg } else { p.subtle_bg })
-        .hover(p.hover)
-        .on_press(move |s: &mut UiState| {
-            s.cal_cycle_minutes = mins;
-        })
-        .child(text(label).font(FONT_BADGE).color(if selected {
-            p.accent
+        .radius(6.0)
+        .hover(if selected { p.seg_active } else { p.hover })
+        .on_press(on_press)
+        .child(text(label).font(FONT_META_STRONG).color(if selected {
+            p.text
         } else {
             p.text_secondary
-        }))
+        }));
+
+    if selected {
+        base.fill(p.seg_active).border(1.0, p.card_border)
+    } else {
+        base
+    }
+}
+
+fn preset_rem_seg(label: &'static str, value: &'static str, selected: bool, p: &Palette) -> El {
+    segment_item(
+        format!("preset-rem-{value}"),
+        label,
+        selected,
+        p,
+        move |s: &mut UiState| {
+            s.cal_remaining_input = TextEdit::new(value);
+        },
+    )
+}
+
+fn preset_hours_seg(label: &'static str, value: &'static str, selected: bool, p: &Palette) -> El {
+    segment_item(
+        format!("preset-hr-{value}"),
+        label,
+        selected,
+        p,
+        move |s: &mut UiState| {
+            s.cal_reset_hours_input = TextEdit::new(value);
+        },
+    )
+}
+
+fn cycle_seg(label: &'static str, mins: u32, current: u32, p: &Palette) -> El {
+    segment_item(
+        format!("cycle-{mins}"),
+        label,
+        mins == current,
+        p,
+        move |s: &mut UiState| {
+            s.cal_cycle_minutes = mins;
+        },
+    )
+}
+
+fn toggle_switch(
+    key: &'static str,
+    on: bool,
+    p: &Palette,
+    on_press: impl Fn(&mut UiState) + 'static,
+) -> El {
+    let mut track = row()
+        .key(key)
+        .role("button")
+        .label(if on { "关闭提醒" } else { "开启提醒" })
+        .w(36.0)
+        .h(20.0)
+        .px(2.0)
+        .center_y()
+        .radius(10.0)
+        .fill(if on { p.green } else { p.bar_track })
+        .on_press(on_press);
+    if on {
+        track = track.justify_end();
+    }
+    track.child(
+        el().w(16.0)
+            .h(16.0)
+            .radius(8.0)
+            .fill(p.switch_knob)
+            .motion(motion::SNAPPY),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_window(remaining_percent: f64, reset_elapsed: bool) -> QuotaWindow {
+        QuotaWindow {
+            id: "w".to_string(),
+            label: "5 小时窗口".to_string(),
+            window_minutes: Some(300),
+            remaining_percent,
+            used_percent: (100.0 - remaining_percent).clamp(0.0, 100.0),
+            resets_at: None,
+            reset_elapsed,
+            detail: None,
+        }
+    }
+
+    #[test]
+    fn window_used_percent_inverts_remaining_and_clamps_boundaries() {
+        assert!((window_used_percent(&sample_window(100.0, false)) - 0.0).abs() < 1e-6);
+        assert!((window_used_percent(&sample_window(70.0, false)) - 30.0).abs() < 1e-6);
+        assert!((window_used_percent(&sample_window(0.0, false)) - 100.0).abs() < 1e-6);
+        assert!((window_used_percent(&sample_window(-10.0, false)) - 100.0).abs() < 1e-6);
+        assert!((window_used_percent(&sample_window(120.0, false)) - 0.0).abs() < 1e-6);
+        assert!((window_used_percent(&sample_window(15.0, true)) - 0.0).abs() < 1e-6);
+    }
 }

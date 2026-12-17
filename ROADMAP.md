@@ -22,6 +22,7 @@ MVP 第一版已交付验收（Codex + Antigravity 订阅套餐 + macOS 菜单�
 
 ## 最近完成
 
+- 2026-12-17 11:05：统一全链路额度展示为「已用比例」并按 `gemini-frontend-design` 完成面板视觉重构。各模型窗口进度条改为深色实心段表示已用比例、右侧同步为「已用 xx%」，顶部菜单栏仪表盘亮弧与指针同步改为最高负载已用比例；面板切换为冷调银白 / 黑曜石配色、深海蓝绿总览主卡与统一三档字阶，去除冗余装饰胶囊（保留卡片右上角清爽椭圆订阅标签），设置页升级为 macOS 分段选择器与滑动拨钮，已刷新 README 双栏样图与文档并重装重启 `/Applications/Token Monitor.app`。
 - 2026-12-17 09:41：修复长时间运行后菜单栏弹窗无法打开与 macOS 15 启动竞态导致的左右键无响应问题。开启 `.release_gpu_when_closed()` 关闭即释放面板与 GPU 资源、提升窗口层级至 `NSStatusWindowLevel`（25）、拆分右键显式 `open` / `hide` 并增加 `200 ms` 打开期失焦防抖、按实际显示器边界与缩放定位并兼容菜单栏管理工具屏外坐标兜底；在 `main()` 入口与 `Info.plist` 双层固化 `RUNE_LAUNCH_PLAIN=1` 消除 Rune 并发连接 WindowServer 竞态；同时修复后台目录扫描节流、隐藏态停发每秒 UI 唤醒，并将 `quota_snapshots` 落盘改为变化即写 + 5 分钟心跳，完成本机 `quota.db` 历史去重压缩（`95.44 MB` -> `14.57 MB`）并重装重启 `/Applications/Token Monitor.app`。
 - 2026-12-07 00:05：菜单栏保留纯图标展示（不显示旁侧用量文字，悬停看摘要）并将开放仪表盘图标恢复为原始自适应明暗版本，已重装重启 `/Applications/Token Monitor.app`。
 - 2026-12-06 23:38：菜单栏改为纯图标展示（移除旁侧用量文字与多余菜单切换项，保留悬停摘要 Tooltip），并按 macOS HIG 精修开放仪表盘图标（16 pt 光学外径、纤细圆弧、等宽圆帽细指针与圆心轴点），已重装重启 `/Applications/Token Monitor.app`。
@@ -40,6 +41,7 @@ MVP 第一版已交付验收（Codex + Antigravity 订阅套餐 + macOS 菜单�
 
 ## 最近验证
 
+- 2026-12-17 11:05：已用比例统一与面板视觉重构验收，`cargo test -p token-monitor-app --offline --locked` 4/4 通过（0 警告，含窗口与托盘已用换算边界单测）；无头渲染并逐张读图核对 `light` / `dark` / `warning` / `calibrate` 四场景及最新 `1552 × 1300` 双栏样图 `assets/popover-preview.png`；重装并启动 `/Applications/Token Monitor.app`（PID 53561），`codesign` 与二进制 SHA-256 一致，实机桌面确认观感与交互正常。
 - 2026-12-17 09:41：菜单栏弹窗稳定性、启动竞态与后台限流全链路验收，`cargo test --workspace --offline --locked` 22/22 全部通过（0 警告，含弹窗多屏/屏外定位夹紧与快照限流单测）；`./scripts/tests/tray-highlight.sh` `healthy` 与 `storage-unavailable` 双场景全部通过（exit 0）；重装并常规 `open` 拉起 `/Applications/Token Monitor.app`（`codesign` 与 SHA-256 一致），统一日志确认仅主线程建立单一 `main` SkyLight 连接且无 `_RegisterApplication err=-50` 报错，实机左键弹窗与右键菜单均恢复正常，空闲 CPU 降至 `0.0%`；本机 `quota.db` 去重与 `VACUUM` 通过 `PRAGMA integrity_check`（`64,752` -> `8,586` 条快照，`8,239` 条 `usage_events` 未动，体积 `95.44 MB` -> `14.57 MB`）。
 - 2026-12-07 00:05：恢复原始菜单栏图标验收，`cargo test -p token-monitor-app --offline --locked` 1/1 通过（0 警告）；重装重启 `/Applications/Token Monitor.app`（PID 72453），签名校验通过且与项目包二进制 SHA-256 一致。
 - 2026-12-06 23:38：菜单栏纯图标与精修仪表盘验收，`cargo test --workspace --offline --locked` 20/20 通过（0 警告，含旧版 `average` / `today_tokens` / `minimum` 配置兼容单测）；核对 44 × 44 实像素图标四档状态图与精简后的设置页无头截图；重装重启 `/Applications/Token Monitor.app`（PID 50932），签名校验通过且与项目包二进制 SHA-256 一致（菜单栏实机外观由系统顶部栏直接呈现）。
@@ -59,4 +61,3 @@ MVP 第一版已交付验收（Codex + Antigravity 订阅套餐 + macOS 菜单�
 - 2026-11-30 23:48：实机启动验证，`open dist/ModelQuotaDashboard.app --args --open` 排查并修复了 macOS 上 `Tray::new` 早于事件循环初始化导致的 `CGSConnectionByID` 崩溃（改为首帧主线程 `handle.update` 创建托盘），重新打包后进程常驻运行（PID 56591）
 - 2026-11-30 23:33：本地 `.app` 打包与实机探针验证，`./scripts/bundle-macos.sh` 与 `./dist/ModelQuotaDashboard.app/Contents/MacOS/ModelQuotaDashboard --probe` 均通过，成功解析本机 Codex Plus 订阅窗口（5h 已重置 / 周额度剩 90%）与 Antigravity 今日 128 次对话（2.28M tokens）并落盘 SQLite
 - 2026-11-30 23:33：Rune 无头渲染视觉验收，渲染并读图核对 `dark` / `light` / `warning` / `calibrate` 四个场景，修复校准页说明换行与本地时间显示后复验通过（未在真实桌面 GUI 模拟点击托盘弹出，需启动 `.app` 目视确认菜单栏定位）
-- 2026-11-30 23:30：全量单元测试 `cargo test --workspace` 11/11 通过（0 警告），覆盖 Codex 多池解析、Antigravity 校准与跨周期滚转、均值/最低口径聚合、阈值边缘告警、SQLite 去重与复盘查询
