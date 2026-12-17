@@ -32,6 +32,6 @@
 
 本地 SQLite（`~/Library/Application Support/token-monitor/quota.db`，首次启动自动平滑迁移旧版 `model-quota-dashboard` 目录）已内置两张核心表及聚合查询接口：
 
-- `quota_snapshots`：记录每次刷新的额度快照，支撑后续历史趋势图
+- `quota_snapshots`：按状态变化即写 + 5 分钟心跳节流落盘额度快照，支撑后续历史趋势图并控制数据库体积
 - `usage_events`：以确定性 `event_uid` 去重落盘每次请求的 `timestamp`、`day_utc`、`provider_id`、`model_id`、`project_path`、`input_tokens`、`output_tokens`、`cache_tokens`、`estimated_cost_usd`
 - 已提供 `QuotaStore::daily_usage_summary(now, days)` 与 `QuotaStore::project_usage_summary(now, days)`，后续新增复盘面板时可直接消费

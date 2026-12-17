@@ -30,6 +30,8 @@ pub struct DashboardController {
     last_summary: Option<DashboardSummary>,
     last_fingerprint: u64,
     last_refresh_at: Option<DateTime<Utc>>,
+    last_watch_check_at: Option<DateTime<Utc>>,
+    last_snapshot_at: Option<DateTime<Utc>>,
 }
 
 impl DashboardController {
@@ -45,6 +47,8 @@ impl DashboardController {
             last_summary: None,
             last_fingerprint: 0,
             last_refresh_at: None,
+            last_watch_check_at: None,
+            last_snapshot_at: None,
         })
     }
 
@@ -61,6 +65,8 @@ impl DashboardController {
             last_summary: None,
             last_fingerprint: 0,
             last_refresh_at: None,
+            last_watch_check_at: None,
+            last_snapshot_at: None,
         }
     }
 
@@ -103,7 +109,7 @@ impl DashboardController {
     }
 
     /// Determines whether an automatic refresh should run now (file change, reset crossing, or interval).
-    pub fn should_auto_refresh(&self, now: DateTime<Utc>) -> Option<RefreshReason> {
+    pub fn should_auto_refresh(&mut self, now: DateTime<Utc>) -> Option<RefreshReason> {
         let Some(last) = self.last_refresh_at else {
             return Some(RefreshReason::Startup);
         };
@@ -121,8 +127,13 @@ impl DashboardController {
         }
 
         let elapsed = (now - last).num_seconds();
-        // Debounce local fs-change checks to at least 3 seconds.
-        if elapsed >= 3 {
+        // Debounce local fs-change scans so recursive directory walks run at most every 3 seconds.
+        let since_watch = self
+            .last_watch_check_at
+            .map(|t| (now - t).num_seconds())
+            .unwrap_or(elapsed);
+        if elapsed >= 3 && since_watch >= 3 {
+            self.last_watch_check_at = Some(now);
             let fp = compute_watch_fingerprint(&self.registry.watch_paths(&self.config));
             if fp != self.last_fingerprint {
                 return Some(RefreshReason::FileChanged);
@@ -161,11 +172,21 @@ impl DashboardController {
 
         let summary = aggregate_dashboard(providers, &self.config, now);
         self.store.upsert_usage_events(&all_events)?;
-        self.store.record_snapshot(&summary)?;
+        let should_record = should_record_snapshot(
+            self.last_summary.as_ref(),
+            &summary,
+            self.last_snapshot_at,
+            now,
+        );
+        if should_record {
+            self.store.record_snapshot(&summary)?;
+            self.last_snapshot_at = Some(now);
+        }
         let alert_events = self.alerts.evaluate(&summary, &self.config);
 
         self.last_fingerprint = compute_watch_fingerprint(&self.registry.watch_paths(&self.config));
         self.last_refresh_at = Some(now);
+        self.last_watch_check_at = Some(now);
         self.last_summary = Some(summary.clone());
 
         Ok((summary, alert_events))
@@ -175,6 +196,43 @@ impl DashboardController {
     pub fn poll_tick_interval() -> StdDuration {
         StdDuration::from_secs(3)
     }
+}
+
+const SNAPSHOT_HEARTBEAT_SECS: i64 = 300;
+
+/// Records a snapshot immediately when quota readings or usage totals change, and otherwise
+/// caps redundant identical snapshots to once every 5 minutes so `quota.db` stays compact.
+fn should_record_snapshot(
+    prev: Option<&DashboardSummary>,
+    next: &DashboardSummary,
+    last_snapshot_at: Option<DateTime<Utc>>,
+    now: DateTime<Utc>,
+) -> bool {
+    let Some(prev) = prev else {
+        return true;
+    };
+    let Some(last_at) = last_snapshot_at else {
+        return true;
+    };
+    if (now - last_at).num_seconds() >= SNAPSHOT_HEARTBEAT_SECS {
+        return true;
+    }
+    if prev.providers.len() != next.providers.len() {
+        return true;
+    }
+    prev.providers.iter().zip(&next.providers).any(|(a, b)| {
+        a.provider_id != b.provider_id
+            || a.source_kind != b.source_kind
+            || a.primary_remaining_percent != b.primary_remaining_percent
+            || a.today_tokens != b.today_tokens
+            || a.today_requests != b.today_requests
+            || a.windows.len() != b.windows.len()
+            || a.windows.iter().zip(&b.windows).any(|(wa, wb)| {
+                wa.id != wb.id
+                    || wa.remaining_percent != wb.remaining_percent
+                    || wa.resets_at != wb.resets_at
+            })
+    })
 }
 
 /// Computes a lightweight FNV-1a fingerprint over recent directory/file modification times and sizes.
@@ -315,5 +373,49 @@ mod tests {
             .refresh(RefreshReason::ResetElapsed, start + Duration::seconds(11))
             .unwrap();
         assert_eq!(s2.headline_percent, Some(100.0));
+    }
+
+    #[test]
+    fn snapshot_recording_throttles_identical_reads_and_fires_on_change_or_heartbeat() {
+        let start = DateTime::parse_from_rfc3339("2026-12-01T10:00:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        let reset_at = start + Duration::hours(2);
+
+        let store = QuotaStore::open_in_memory().unwrap();
+        let mut reg = ProviderRegistry::new();
+        reg.register(Box::new(StaticProvider { resets_at: reset_at }));
+
+        let mut controller = DashboardController::with_store_and_registry(
+            store,
+            reg,
+            AppConfig::default(),
+        );
+
+        let (s1, _) = controller.refresh(RefreshReason::Startup, start).unwrap();
+        assert!(should_record_snapshot(None, &s1, None, start));
+        // Unchanged readings within 5 minutes skip redundant DB inserts.
+        assert!(!should_record_snapshot(
+            Some(&s1),
+            &s1,
+            Some(start),
+            start + Duration::seconds(60)
+        ));
+        // After 5-minute heartbeat, record again.
+        assert!(should_record_snapshot(
+            Some(&s1),
+            &s1,
+            Some(start),
+            start + Duration::seconds(300)
+        ));
+        // Any meaningful quota/usage change records immediately.
+        let mut s_changed = s1.clone();
+        s_changed.providers[0].today_tokens += 100;
+        assert!(should_record_snapshot(
+            Some(&s1),
+            &s_changed,
+            Some(start),
+            start + Duration::seconds(10)
+        ));
     }
 }

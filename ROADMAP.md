@@ -22,6 +22,7 @@ MVP 第一版已交付验收（Codex + Antigravity 订阅套餐 + macOS 菜单�
 
 ## 最近完成
 
+- 2026-12-17 09:41：修复长时间运行后菜单栏弹窗无法打开与 macOS 15 启动竞态导致的左右键无响应问题。开启 `.release_gpu_when_closed()` 关闭即释放面板与 GPU 资源、提升窗口层级至 `NSStatusWindowLevel`（25）、拆分右键显式 `open` / `hide` 并增加 `200 ms` 打开期失焦防抖、按实际显示器边界与缩放定位并兼容菜单栏管理工具屏外坐标兜底；在 `main()` 入口与 `Info.plist` 双层固化 `RUNE_LAUNCH_PLAIN=1` 消除 Rune 并发连接 WindowServer 竞态；同时修复后台目录扫描节流、隐藏态停发每秒 UI 唤醒，并将 `quota_snapshots` 落盘改为变化即写 + 5 分钟心跳，完成本机 `quota.db` 历史去重压缩（`95.44 MB` -> `14.57 MB`）并重装重启 `/Applications/Token Monitor.app`。
 - 2026-12-07 00:05：菜单栏保留纯图标展示（不显示旁侧用量文字，悬停看摘要）并将开放仪表盘图标恢复为原始自适应明暗版本，已重装重启 `/Applications/Token Monitor.app`。
 - 2026-12-06 23:38：菜单栏改为纯图标展示（移除旁侧用量文字与多余菜单切换项，保留悬停摘要 Tooltip），并按 macOS HIG 精修开放仪表盘图标（16 pt 光学外径、纤细圆弧、等宽圆帽细指针与圆心轴点），已重装重启 `/Applications/Token Monitor.app`。
 - 2026-12-06 23:26：顶部总览卡片升级为「今日用量主卡」（大号今日总 Token + 额度健康胶囊 + 今日请求与最近重置倒计时），彻底移除跨平台「平均剩余」伪指标；核心聚合与菜单栏改为追踪最紧迫瓶颈并提供「今日 Token / 最紧迫剩余 %」双显示口径（自动兼容旧版 `average` 配置），已刷新 README 双栏预览图并重装启动 `/Applications/Token Monitor.app`。
@@ -39,6 +40,7 @@ MVP 第一版已交付验收（Codex + Antigravity 订阅套餐 + macOS 菜单�
 
 ## 最近验证
 
+- 2026-12-17 09:41：菜单栏弹窗稳定性、启动竞态与后台限流全链路验收，`cargo test --workspace --offline --locked` 22/22 全部通过（0 警告，含弹窗多屏/屏外定位夹紧与快照限流单测）；`./scripts/tests/tray-highlight.sh` `healthy` 与 `storage-unavailable` 双场景全部通过（exit 0）；重装并常规 `open` 拉起 `/Applications/Token Monitor.app`（`codesign` 与 SHA-256 一致），统一日志确认仅主线程建立单一 `main` SkyLight 连接且无 `_RegisterApplication err=-50` 报错，实机左键弹窗与右键菜单均恢复正常，空闲 CPU 降至 `0.0%`；本机 `quota.db` 去重与 `VACUUM` 通过 `PRAGMA integrity_check`（`64,752` -> `8,586` 条快照，`8,239` 条 `usage_events` 未动，体积 `95.44 MB` -> `14.57 MB`）。
 - 2026-12-07 00:05：恢复原始菜单栏图标验收，`cargo test -p token-monitor-app --offline --locked` 1/1 通过（0 警告）；重装重启 `/Applications/Token Monitor.app`（PID 72453），签名校验通过且与项目包二进制 SHA-256 一致。
 - 2026-12-06 23:38：菜单栏纯图标与精修仪表盘验收，`cargo test --workspace --offline --locked` 20/20 通过（0 警告，含旧版 `average` / `today_tokens` / `minimum` 配置兼容单测）；核对 44 × 44 实像素图标四档状态图与精简后的设置页无头截图；重装重启 `/Applications/Token Monitor.app`（PID 50932），签名校验通过且与项目包二进制 SHA-256 一致（菜单栏实机外观由系统顶部栏直接呈现）。
 - 2026-12-06 23:26：今日用量主卡与最紧迫口径全链路验收，`cargo test --workspace --offline --locked` 20/20 通过（0 警告，覆盖不均衡瓶颈识别、最近重置、双菜单栏口径与旧 `average` 配置兼容）；Rune 无头渲染并核对 `light` / `dark` / `warning` / `calibrate` 四场景及 1552 × 1300 README 双栏预览图；重装并拉起 `/Applications/Token Monitor.app`（PID 40772），签名校验通过且与项目包二进制 SHA-256 一致（未在桌面模拟点击系统菜单栏）。

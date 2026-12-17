@@ -1,6 +1,7 @@
 use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, OnceLock};
+use std::time::Instant;
 
 use chrono::{DateTime, Duration, Utc};
 use token_monitor_core::{
@@ -33,6 +34,7 @@ pub struct UiState {
     pub tx: Option<Sender<AppCommand>>,
     pub tray: Arc<OnceLock<Tray>>,
     pub tray_highlighted: Arc<AtomicBool>,
+    pub opened_at: Option<Instant>,
 
     // Antigravity manual calibration form state.
     pub cal_remaining_input: TextEdit,
@@ -77,6 +79,7 @@ impl UiState {
             tx,
             tray: Arc::new(OnceLock::new()),
             tray_highlighted: Arc::new(AtomicBool::new(false)),
+            opened_at: None,
             cal_remaining_input: TextEdit::new(&rem_str),
             cal_reset_hours_input: TextEdit::new(&reset_str),
             cal_cycle_minutes: existing_cal.map(|c| c.cycle_minutes).unwrap_or(300),

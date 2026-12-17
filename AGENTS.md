@@ -30,7 +30,7 @@ token-monitor/
 
 - 工具与风格：使用标准 Rust (`cargo`) Workspace；`crates/core` 不依赖任何 GUI / Rune crate，保证采集、聚合与 SQLite 可独立单测
 - 标杆与禁区：根 `Cargo.toml` 中的 `[patch.crates-io]` 必须与 `rune` 依赖锁定同一 `rev`，升级 Rune 时需同步核对上游 `Cargo.toml`
-- 常见雷区：Rune 无头验收（`--snap` / `--tree`）在 debug 构建自动开启，UI 改动后务必出图核对浅色 / 深色与边界状态
+- 常见雷区：Rune 无头验收（`--snap` / `--tree`）在 debug 构建自动开启，UI 改动后务必出图核对浅色 / 深色与边界状态；macOS 15+ 须保持 `RUNE_LAUNCH_PLAIN=1`（已在 `main()` 单线程入口与 `Info.plist` `LSEnvironment` 双层固化），避免 Rune 并发 `CGMainDisplayID()` 线程抢占主 SkyLight 连接导致 `_RegisterApplication() err=-50` 与托盘点击失效
 
 ## 项目红线
 

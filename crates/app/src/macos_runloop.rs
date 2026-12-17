@@ -96,6 +96,25 @@ mod imp {
         }
     }
 
+    /// Disable Rune's speculative background `CGMainDisplayID()` launch thread on macOS.
+    ///
+    /// On macOS 15, spawning a background thread that opens a SkyLight/WindowServer connection
+    /// concurrently with `NSApplication` startup can let the background thread claim the `main`
+    /// connection while the main thread gets a `secondary` connection, causing
+    /// `_RegisterApplication() err=-50` and WindowServer to drop all mouse clicks on the
+    /// `NSStatusItem` (`_compareTimesAndApps: error getting owner of window`).
+    ///
+    /// Must be called once at process startup before spawning any worker threads.
+    pub fn ensure_plain_macos_launch() {
+        if std::env::var_os("RUNE_LAUNCH_PLAIN").is_none() {
+            // SAFETY: invoked at the very beginning of `main()` while the process is still
+            // single-threaded, before any worker threads or Rune/AppKit startup run.
+            unsafe {
+                std::env::set_var("RUNE_LAUNCH_PLAIN", "1");
+            }
+        }
+    }
+
     pub fn run_before_next_commit(work: impl FnOnce() + 'static) {
         let slot: Box<Slot> = Box::new(Some(Box::new(work)));
         let info = Box::into_raw(slot) as *mut c_void;
@@ -129,7 +148,10 @@ mod imp {
 }
 
 #[cfg(target_os = "macos")]
-pub use imp::run_before_next_commit;
+pub use imp::{ensure_plain_macos_launch, run_before_next_commit};
+
+#[cfg(not(target_os = "macos"))]
+pub fn ensure_plain_macos_launch() {}
 
 #[cfg(not(target_os = "macos"))]
 pub fn run_before_next_commit(_work: impl FnOnce() + 'static) {}
