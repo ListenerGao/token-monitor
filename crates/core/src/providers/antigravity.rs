@@ -1,17 +1,17 @@
 use std::collections::BTreeMap;
 use std::fs::{self, File};
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
-use std::time::{Duration as StdDuration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration as StdDuration, Instant, SystemTime};
 
 use chrono::{DateTime, Duration, Utc};
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::model::{
     AppConfig, DataSourceKind, ProviderQuota, QuotaWindow, UsageEvent, format_tokens,
-    is_displayable_model_id, mask_account_label, rank_active_models,
+    is_displayable_model_id, rank_active_models,
 };
 use crate::provider::{ProviderContext, ProviderOutput, QuotaProvider};
 
@@ -19,19 +19,23 @@ const MAX_CONVERSATIONS: usize = 60;
 const LOOKBACK_DAYS: i64 = 14;
 /// Minimum interval between automatic `agy` CLI probes to avoid excess overhead.
 const CLI_CACHE_TTL_SECS: i64 = 180;
+/// Upper bound for a single non-interactive `agy usage --json` subprocess probe.
+const CLI_PROBE_TIMEOUT_SECS: u64 = 25;
+
+#[cfg(windows)]
+const NULL_LOG_PATH: &str = "NUL";
+#[cfg(not(windows))]
+const NULL_LOG_PATH: &str = "/dev/null";
 
 #[derive(Debug, Clone)]
 struct CachedCliUsage {
     fetched_at: DateTime<Utc>,
-    account_label: Option<String>,
-    plan_label: Option<String>,
     windows: Vec<QuotaWindow>,
 }
 
 /// Subscription quota adapter for Antigravity:
-/// 1. Primary source: official `agy --settings` `statusLine` JSON payload (account email, plan tier,
-///    and 4 quota buckets in one session without touching `settings.json`), falling back to
-///    `agy --print-timeout 25s --output-format json -p=/usage`.
+/// 1. Primary source: official `agy --log-file /dev/null usage --json` non-interactive subcommand
+///    (avoids PTY sessions, CLI log spam, and interactive OAuth browser popups during network drops).
 /// 2. Local transcript tracking: `~/.gemini/antigravity-cli/brain/*/.system_generated/logs/transcript.jsonl`
 /// 3. Fallback when CLI is unavailable: manual calibration + local session tracking.
 pub struct AntigravityProvider {
@@ -117,38 +121,10 @@ impl AntigravityProvider {
             }));
         };
 
-        // 1. Try official `statusLine` single-session payload first (gets account, plan_tier, and quota).
-        let mut account_label: Option<String> = None;
-        let mut plan_label: Option<String> = None;
-        let mut statusline_windows: Vec<QuotaWindow> = Vec::new();
-        if let Ok(parsed) = invoke_agy_statusline_cli(&agy_bin, ctx.now) {
-            account_label = parsed.account_label;
-            plan_label = parsed.plan_label;
-            statusline_windows = parsed.windows;
-        }
-
-        if !statusline_windows.is_empty() {
-            let entry = CachedCliUsage {
-                fetched_at: ctx.now,
-                account_label: account_label
-                    .or_else(|| cached.as_ref().and_then(|c| c.account_label.clone())),
-                plan_label: plan_label
-                    .or_else(|| cached.as_ref().and_then(|c| c.plan_label.clone())),
-                windows: statusline_windows,
-            };
-            *self.cli_cache.lock().unwrap_or_else(|e| e.into_inner()) = Some(entry.clone());
-            return Ok(Some(entry));
-        }
-
-        // 2. Fallback to `agy --output-format json -p=/usage`.
         match invoke_agy_usage_cli(&agy_bin, ctx.now) {
             Ok(windows) if !windows.is_empty() => {
                 let entry = CachedCliUsage {
                     fetched_at: ctx.now,
-                    account_label: account_label
-                        .or_else(|| cached.as_ref().and_then(|c| c.account_label.clone())),
-                    plan_label: plan_label
-                        .or_else(|| cached.as_ref().and_then(|c| c.plan_label.clone())),
                     windows,
                 };
                 *self.cli_cache.lock().unwrap_or_else(|e| e.into_inner()) = Some(entry.clone());
@@ -236,8 +212,8 @@ impl QuotaProvider for AntigravityProvider {
                     quota: ProviderQuota {
                         provider_id: self.id().to_string(),
                         display_name: self.display_name().to_string(),
-                        account_label: live.account_label,
-                        plan_label: live.plan_label.or_else(|| Some("订阅套餐".to_string())),
+                        account_label: None,
+                        plan_label: Some("订阅套餐".to_string()),
                         source_kind: DataSourceKind::LiveCli,
                         primary_remaining_percent,
                         windows: live.windows,
@@ -258,10 +234,10 @@ impl QuotaProvider for AntigravityProvider {
         // 2. Fallback to manual calibration + local session tracking if configured.
         let Some(cal) = ctx.config.calibration_for(self.id()) else {
             let note = if let Some(err) = &cli_error {
-                format!("agy /usage 暂不可用（{err}），可点击「校准」手动设置")
+                format!("agy usage 暂不可用（{err}），可点击「校准」手动设置")
             } else if !ctx.allow_cli_probe {
                 format!(
-                    "正在通过 agy /usage 获取实时额度...（今日已追踪 {} 次 · {} tokens）",
+                    "正在通过 agy usage 获取实时额度...（今日已追踪 {} 次 · {} tokens）",
                     today_requests,
                     format_tokens(today_tokens)
                 )
@@ -272,7 +248,7 @@ impl QuotaProvider for AntigravityProvider {
                     format_tokens(today_tokens)
                 )
             } else {
-                "点击「刷新」同步 agy /usage，或点「校准」手动设置".to_string()
+                "点击「刷新」同步 agy usage，或点「校准」手动设置".to_string()
             };
             return ProviderOutput {
                 quota: ProviderQuota {
@@ -382,200 +358,6 @@ impl QuotaProvider for AntigravityProvider {
     }
 }
 
-#[derive(Debug, Clone)]
-pub(crate) struct AgyStatuslineSnapshot {
-    pub(crate) account_label: Option<String>,
-    pub(crate) plan_label: Option<String>,
-    pub(crate) windows: Vec<QuotaWindow>,
-}
-
-#[cfg(target_os = "macos")]
-struct TempDirGuard(PathBuf);
-
-#[cfg(target_os = "macos")]
-impl Drop for TempDirGuard {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
-
-#[cfg(target_os = "macos")]
-fn shell_single_quote(path: &Path) -> String {
-    let raw = path.to_string_lossy();
-    format!("'{}'", raw.replace('\'', "'\\''"))
-}
-
-#[cfg(target_os = "macos")]
-fn invoke_agy_statusline_cli(
-    agy_bin: &Path,
-    now: DateTime<Utc>,
-) -> Result<AgyStatuslineSnapshot, String> {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    let tmp_dir = std::env::temp_dir().join(format!(
-        "token-monitor-agy-{}-{nanos}",
-        std::process::id()
-    ));
-    fs::create_dir_all(&tmp_dir).map_err(|e| format!("无法创建临时目录: {e}"))?;
-    let _guard = TempDirGuard(tmp_dir.clone());
-
-    let out_path = tmp_dir.join("status.json");
-    let part_path = tmp_dir.join("status.json.part");
-    let cmd_str = format!(
-        "/bin/cat > {} && /bin/mv {} {}",
-        shell_single_quote(&part_path),
-        shell_single_quote(&part_path),
-        shell_single_quote(&out_path),
-    );
-    let settings = json!({
-        "statusLine": {
-            "type": "command",
-            "enabled": true,
-            "command": cmd_str,
-        }
-    })
-    .to_string();
-
-    let mut child = Command::new("/usr/bin/script")
-        .arg("-q")
-        .arg("/dev/null")
-        .arg(agy_bin)
-        .arg("--settings")
-        .arg(&settings)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|e| format!("无法启动 agy statusLine 会话: {e}"))?;
-
-    let deadline = Instant::now() + StdDuration::from_secs(12);
-    let mut quota_seen_at: Option<Instant> = None;
-    let mut latest: Option<AgyStatuslineSnapshot> = None;
-
-    while Instant::now() < deadline {
-        if let Ok(raw) = fs::read_to_string(&out_path)
-            && let Ok(parsed) = parse_agy_statusline_json(&raw, now)
-            && !parsed.windows.is_empty()
-        {
-            let complete = parsed.account_label.is_some() && parsed.plan_label.is_some();
-            latest = Some(parsed);
-            if complete {
-                break;
-            }
-            match quota_seen_at {
-                None => quota_seen_at = Some(Instant::now()),
-                Some(ts) if ts.elapsed() >= StdDuration::from_millis(1_500) => break,
-                _ => {}
-            }
-        }
-        if matches!(child.try_wait(), Ok(Some(_))) {
-            break;
-        }
-        std::thread::sleep(StdDuration::from_millis(100));
-    }
-
-    let _ = child.kill();
-    let _ = child.wait();
-
-    latest.ok_or_else(|| "agy statusLine 未返回有效配额载荷".to_string())
-}
-
-#[cfg(not(target_os = "macos"))]
-fn invoke_agy_statusline_cli(
-    _agy_bin: &Path,
-    _now: DateTime<Utc>,
-) -> Result<AgyStatuslineSnapshot, String> {
-    Err("statusLine PTY probe is only supported on macOS".to_string())
-}
-
-/// Parses the official Antigravity CLI `statusLine` JSON payload into masked account label,
-/// formatted subscription plan label, and sorted quota windows.
-pub(crate) fn parse_agy_statusline_json(
-    raw: &str,
-    now: DateTime<Utc>,
-) -> Result<AgyStatuslineSnapshot, String> {
-    let val: Value = serde_json::from_str(raw).map_err(|e| format!("JSON 解析失败: {e}"))?;
-
-    let account_label = val
-        .get("email")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(mask_account_label)
-        .filter(|s| !s.is_empty());
-
-    let plan_label = val
-        .get("plan_tier")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(format_agy_plan_tier);
-
-    let mut ranked: Vec<(u8, String, QuotaWindow)> = Vec::new();
-    if let Some(quota_map) = val.get("quota").and_then(Value::as_object) {
-        for (bucket_id, bucket) in quota_map {
-            let Some(remaining_frac) = bucket.get("remaining_fraction").and_then(Value::as_f64)
-            else {
-                continue;
-            };
-            let (label, window_minutes, sort_rank) = describe_statusline_bucket(bucket_id);
-            let raw_reset = bucket
-                .get("reset_time")
-                .and_then(Value::as_str)
-                .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
-                .map(|dt| dt.with_timezone(&Utc));
-            let win = build_agy_quota_window(
-                bucket_id,
-                label,
-                window_minutes,
-                remaining_frac,
-                raw_reset,
-                now,
-            );
-            ranked.push((sort_rank, bucket_id.clone(), win));
-        }
-    }
-    ranked.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
-    let windows = ranked.into_iter().map(|(_, _, w)| w).collect();
-
-    Ok(AgyStatuslineSnapshot {
-        account_label,
-        plan_label,
-        windows,
-    })
-}
-
-fn describe_statusline_bucket(bucket_id: &str) -> (String, Option<u32>, u8) {
-    match bucket_id {
-        "gemini-5h" => ("Gemini · 5 小时窗口".to_string(), Some(300), 0),
-        "gemini-weekly" => ("Gemini · 周额度".to_string(), Some(10_080), 1),
-        "3p-5h" => ("Claude / GPT · 5 小时窗口".to_string(), Some(300), 2),
-        "3p-weekly" => ("Claude / GPT · 周额度".to_string(), Some(10_080), 3),
-        other => {
-            let lower = other.to_ascii_lowercase();
-            let (win_label, mins, rank) = if lower.ends_with("-5h") {
-                ("5 小时窗口", Some(300), 10)
-            } else if lower.ends_with("-weekly") {
-                ("周额度", Some(10_080), 11)
-            } else if lower.ends_with("-daily") {
-                ("日额度", Some(1_440), 10)
-            } else {
-                ("周期额度", None, 12)
-            };
-            let group = if lower.contains("gemini") {
-                "Gemini"
-            } else if lower.contains("3p") || lower.contains("claude") || lower.contains("gpt") {
-                "Claude / GPT"
-            } else {
-                other
-            };
-            (format!("{group} · {win_label}"), mins, rank)
-        }
-    }
-}
-
 fn build_agy_quota_window(
     bucket_id: &str,
     label: String,
@@ -585,8 +367,9 @@ fn build_agy_quota_window(
     now: DateTime<Utc>,
 ) -> QuotaWindow {
     let remaining_pct = (remaining_frac * 100.0).clamp(0.0, 100.0);
-    // Antigravity returns Unix epoch `1970-01-01T00:00:00Z` when a bucket is untouched.
+    // Antigravity omits `reset_time` or returns Unix epoch `1970-01-01T00:00:00Z` when a bucket is untouched.
     let is_unused_epoch = raw_reset.is_some_and(|dt| dt.timestamp() <= 0);
+    let is_unused_bucket = is_unused_epoch || (raw_reset.is_none() && remaining_pct >= 100.0);
     let resets_at = if is_unused_epoch { None } else { raw_reset };
     let reset_elapsed = resets_at.is_some_and(|dt| dt <= now);
 
@@ -596,7 +379,7 @@ fn build_agy_quota_window(
         (remaining_pct, (100.0 - remaining_pct).clamp(0.0, 100.0))
     };
 
-    let detail = if is_unused_epoch {
+    let detail = if is_unused_bucket {
         Some("本周期未使用 · 满额".to_string())
     } else if reset_elapsed {
         Some("窗口已重置，待下次同步".to_string())
@@ -616,40 +399,84 @@ fn build_agy_quota_window(
     }
 }
 
-pub(crate) fn format_agy_plan_tier(raw: &str) -> String {
-    let trimmed = raw.trim();
-    let without_google = trimmed
-        .strip_prefix("Google ")
-        .or_else(|| trimmed.strip_prefix("google "))
-        .unwrap_or(trimmed)
-        .trim();
-    match without_google.to_ascii_lowercase().as_str() {
-        "ai pro" | "pro" => "AI Pro 订阅".to_string(),
-        "ai ultra" | "ultra" => "AI Ultra 订阅".to_string(),
-        "ai ultra 5x" | "ultra 5x" => "AI Ultra 5x 订阅".to_string(),
-        "ai ultra 20x" | "ultra 20x" => "AI Ultra 20x 订阅".to_string(),
-        "free" | "free tier" => "Free 订阅".to_string(),
-        "enterprise" => "Enterprise 订阅".to_string(),
-        "business" => "Business 订阅".to_string(),
-        _ if without_google.ends_with("订阅") => without_google.to_string(),
-        _ => format!("{without_google} 订阅"),
-    }
+fn invoke_agy_usage_cli(agy_bin: &Path, now: DateTime<Utc>) -> Result<Vec<QuotaWindow>, String> {
+    invoke_agy_usage_cli_with_timeout(
+        agy_bin,
+        now,
+        StdDuration::from_secs(CLI_PROBE_TIMEOUT_SECS),
+    )
 }
 
-fn invoke_agy_usage_cli(agy_bin: &Path, now: DateTime<Utc>) -> Result<Vec<QuotaWindow>, String> {
-    let output = Command::new(agy_bin)
-        .args(["--print-timeout", "25s", "--output-format", "json", "-p=/usage"])
-        .output()
+fn invoke_agy_usage_cli_with_timeout(
+    agy_bin: &Path,
+    now: DateTime<Utc>,
+    timeout: StdDuration,
+) -> Result<Vec<QuotaWindow>, String> {
+    let mut child = Command::new(agy_bin)
+        .args(["--log-file", NULL_LOG_PATH, "usage", "--json"])
+        .env("AGY_CLI_DISABLE_AUTO_UPDATE", "true")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
         .map_err(|e| format!("无法执行 agy: {e}"))?;
 
-    if !output.status.success() {
-        return Err(format!("agy 退出码 {:?}", output.status.code()));
+    let stdout_handle = child.stdout.take().map(|mut pipe| {
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            let _ = pipe.read_to_end(&mut buf);
+            buf
+        })
+    });
+    let stderr_handle = child.stderr.take().map(|mut pipe| {
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            let _ = pipe.read_to_end(&mut buf);
+            buf
+        })
+    });
+
+    let deadline = Instant::now() + timeout;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break Ok(status),
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break Err(format!("agy usage 查询超时（{}s）", timeout.as_secs()));
+                }
+                std::thread::sleep(StdDuration::from_millis(50));
+            }
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break Err(format!("等待 agy 退出失败: {e}"));
+            }
+        }
+    }?;
+
+    let stdout_bytes = stdout_handle
+        .and_then(|h| h.join().ok())
+        .unwrap_or_default();
+    let stderr_bytes = stderr_handle
+        .and_then(|h| h.join().ok())
+        .unwrap_or_default();
+
+    if !status.success() {
+        let stderr_preview = String::from_utf8_lossy(&stderr_bytes);
+        let trimmed = stderr_preview.trim();
+        if trimmed.is_empty() {
+            return Err(format!("agy 退出码 {:?}", status.code()));
+        }
+        return Err(format!("agy 退出码 {:?}: {trimmed}", status.code()));
     }
-    let stdout = String::from_utf8_lossy(&output.stdout);
+
+    let stdout = String::from_utf8_lossy(&stdout_bytes);
     parse_agy_usage_json(&stdout, now)
 }
 
-/// Parses structured JSON output from `agy --output-format json -p=/usage`.
+/// Parses structured JSON output from `agy usage --json`.
 pub fn parse_agy_usage_json(raw: &str, now: DateTime<Utc>) -> Result<Vec<QuotaWindow>, String> {
     // Handle any leading diagnostic lines before the JSON object.
     let json_slice = raw
@@ -878,8 +705,8 @@ mod tests {
     use tempfile::TempDir;
 
     #[test]
-    fn parses_official_agy_usage_json_with_epoch_unused_buckets() {
-        let sample = r#"{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-weekly","window":"weekly","remaining_fraction":0.8927,"reset_time":"2026-12-08T06:33:22Z"},{"id":"gemini-5h","window":"5h","remaining_fraction":0.6158,"reset_time":"2026-12-01T11:33:22Z"}]},{"name":"Claude and GPT models","buckets":[{"id":"3p-weekly","window":"weekly","remaining_fraction":1,"reset_time":"1970-01-01T00:00:00Z"},{"id":"3p-5h","window":"5h","remaining_fraction":1,"reset_time":"1970-01-01T00:00:00Z"}]}]}}}"#;
+    fn parses_official_agy_usage_json_with_epoch_and_omitted_unused_buckets() {
+        let sample = r#"{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-weekly","window":"weekly","remaining_fraction":0.8927,"reset_time":"2026-12-08T06:33:22Z"},{"id":"gemini-5h","window":"5h","remaining_fraction":0.6158,"reset_time":"2026-12-01T11:33:22Z"}]},{"name":"Claude and GPT models","buckets":[{"id":"3p-weekly","window":"weekly","remaining_fraction":1},{"id":"3p-5h","window":"5h","remaining_fraction":1,"reset_time":"1970-01-01T00:00:00Z"}]}]}}}"#;
         let now = DateTime::parse_from_rfc3339("2026-12-01T08:00:00Z")
             .unwrap()
             .with_timezone(&Utc);
@@ -894,49 +721,79 @@ mod tests {
         assert_eq!(windows[1].label, "Gemini · 周额度");
         assert!((windows[1].remaining_percent - 89.27).abs() < 0.01);
 
-        // 1970 epoch bucket is treated as unused (no stale reset countdown).
+        // Both 1970 epoch and omitted reset_time on full buckets are treated as unused.
         assert_eq!(windows[2].label, "Claude / GPT · 5 小时窗口");
         assert_eq!(windows[2].remaining_percent, 100.0);
         assert_eq!(windows[2].resets_at, None);
         assert!(!windows[2].reset_elapsed);
         assert_eq!(windows[2].detail.as_deref(), Some("本周期未使用 · 满额"));
+
+        assert_eq!(windows[3].label, "Claude / GPT · 周额度");
+        assert_eq!(windows[3].remaining_percent, 100.0);
+        assert_eq!(windows[3].resets_at, None);
+        assert!(!windows[3].reset_elapsed);
+        assert_eq!(windows[3].detail.as_deref(), Some("本周期未使用 · 满额"));
+
+        assert!(parse_agy_usage_json("not-json", now).is_err());
+        assert!(parse_agy_usage_json(r#"{"status":"SUCCESS"}"#, now).is_err());
     }
 
+    #[cfg(unix)]
     #[test]
-    fn parses_official_agy_statusline_json_with_masked_email_and_plan_tier() {
-        let sample = r#"{
-            "email": "hnthgys@gmail.com",
-            "plan_tier": "Google AI Pro",
-            "quota": {
-                "3p-weekly": {"remaining_fraction": 1, "reset_time": "1970-01-01T00:00:00Z", "reset_in_seconds": 0},
-                "gemini-weekly": {"remaining_fraction": 0.6692, "reset_time": "2026-12-08T06:33:22Z", "reset_in_seconds": 517313},
-                "3p-5h": {"remaining_fraction": 1, "reset_time": "1970-01-01T00:00:00Z", "reset_in_seconds": 0},
-                "gemini-5h": {"remaining_fraction": 0.7393, "reset_time": "2026-12-02T11:01:43Z", "reset_in_seconds": 15014}
-            }
-        }"#;
-        let now = DateTime::parse_from_rfc3339("2026-12-02T08:00:00Z")
+    fn invoke_agy_usage_cli_passes_non_interactive_flags_and_handles_failures() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = TempDir::new().unwrap();
+        let now = DateTime::parse_from_rfc3339("2026-12-01T08:00:00Z")
             .unwrap()
             .with_timezone(&Utc);
 
-        let snap = parse_agy_statusline_json(sample, now).unwrap();
-        assert_eq!(snap.account_label.as_deref(), Some("hn***s@gmail.com"));
-        assert_eq!(snap.plan_label.as_deref(), Some("AI Pro 订阅"));
-        assert_eq!(snap.windows.len(), 4);
-        assert_eq!(snap.windows[0].label, "Gemini · 5 小时窗口");
-        assert!((snap.windows[0].remaining_percent - 73.93).abs() < 0.01);
-        assert_eq!(snap.windows[1].label, "Gemini · 周额度");
-        assert!((snap.windows[1].remaining_percent - 66.92).abs() < 0.01);
-        assert_eq!(snap.windows[2].label, "Claude / GPT · 5 小时窗口");
-        assert_eq!(snap.windows[2].resets_at, None);
-        assert_eq!(snap.windows[2].detail.as_deref(), Some("本周期未使用 · 满额"));
-        assert_eq!(snap.windows[3].label, "Claude / GPT · 周额度");
+        let write_script = |name: &str, body: &str| {
+            let path = dir.path().join(name);
+            fs::write(&path, body).unwrap();
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+            path
+        };
 
-        assert_eq!(format_agy_plan_tier("Google AI Pro"), "AI Pro 订阅");
-        assert_eq!(format_agy_plan_tier("Pro"), "AI Pro 订阅");
-        assert_eq!(format_agy_plan_tier("Google AI Ultra"), "AI Ultra 订阅");
-        assert_eq!(format_agy_plan_tier("Free Tier"), "Free 订阅");
-        assert_eq!(format_agy_plan_tier("Enterprise"), "Enterprise 订阅");
-        assert!(parse_agy_statusline_json("not-json", now).is_err());
+        // 1. Normal path: verifies exact CLI args (`--log-file /dev/null usage --json`) and env var.
+        let ok_script = write_script(
+            "agy-ok.sh",
+            r#"#!/bin/sh
+if [ "$1" != "--log-file" ] || [ "$2" != "/dev/null" ] || [ "$3" != "usage" ] || [ "$4" != "--json" ]; then
+  echo "unexpected args: $*" >&2
+  exit 2
+fi
+if [ "$AGY_CLI_DISABLE_AUTO_UPDATE" != "true" ]; then
+  echo "missing AGY_CLI_DISABLE_AUTO_UPDATE" >&2
+  exit 3
+fi
+printf '%s\n' '{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"gemini-5h","window":"5h","remaining_fraction":0.75,"reset_time":"2026-12-01T11:00:00Z"}]}]}}}'
+"#,
+        );
+        let windows =
+            invoke_agy_usage_cli_with_timeout(&ok_script, now, StdDuration::from_secs(5)).unwrap();
+        assert_eq!(windows.len(), 1);
+        assert_eq!(windows[0].label, "Gemini · 5 小时窗口");
+        assert!((windows[0].remaining_percent - 75.0).abs() < 0.01);
+
+        // 2. Non-zero exit path surfaces stderr reason without panicking.
+        let fail_script = write_script(
+            "agy-fail.sh",
+            "#!/bin/sh\necho 'not authenticated' >&2\nexit 1\n",
+        );
+        let err =
+            invoke_agy_usage_cli_with_timeout(&fail_script, now, StdDuration::from_secs(5))
+                .unwrap_err();
+        assert!(err.contains("not authenticated"), "unexpected err: {err}");
+
+        // 3. Timeout path terminates stalled subprocess cleanly.
+        let hang_script = write_script("agy-hang.sh", "#!/bin/sh\nsleep 5\n");
+        let start = Instant::now();
+        let err =
+            invoke_agy_usage_cli_with_timeout(&hang_script, now, StdDuration::from_millis(200))
+                .unwrap_err();
+        assert!(err.contains("超时"), "unexpected err: {err}");
+        assert!(start.elapsed() < StdDuration::from_secs(2));
     }
 
     #[test]

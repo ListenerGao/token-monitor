@@ -36,7 +36,7 @@
 - **菜单栏纯图标常驻**：不占用宝贵的菜单栏宽度，开放仪表盘亮弧与指针按最高负载窗口的已用比例顺时针推进，悬停即可查看「今日 Token + 最紧迫窗口」摘要；任意平台已用 ≥ 80%（剩余 ≤ 20%）自动变琥珀橙，≥ 95%（剩余 ≤ 5%）变红并推送系统通知。
 - **今日用量主卡，拒绝失真平均值**：顶部深海主卡聚焦唯一可跨平台累加的「今日总消耗 Token」与「今日请求 / 最近重置倒计时」，底栏状态行直接点出最高已用平台与预警窗口，避免高额度平台掩盖限流风险。
 - **Codex 订阅实时采集**：优先直连官方 `codex app-server` 获取 5 小时 / 周额度、精确重置倒计时、脱敏账号与订阅档位（零 Token 消耗），离线自动回退至 `~/.codex/sessions` 本地会话日志。
-- **Antigravity 订阅实时采集**：优先通过官方 `agy --settings` 单次会话 `statusLine` 契约读取脱敏账号、套餐档位与 Gemini / Claude / GPT 4 个配额窗口（不改写用户 `settings.json`），失败自动回退 `agy -p=/usage` 或手动校准。
+- **Antigravity 订阅实时采集**：通过官方非交互子命令 `agy --log-file /dev/null usage --json` 实时读取 Gemini / Claude / GPT 4 个配额窗口（25 秒超时控制、零 `cli-*.log` 堆积，合盖暗唤醒断网时绝不误弹浏览器登录页），离线自动回退手动校准。
 - **本机落盘与扩展预留**：通过 `QuotaProvider` Trait 可插拔接入更多模型；本地 SQLite 同步记录 `quota_snapshots` 与 `usage_events`，为后续按天 / 按项目的 Token 与费用复盘打好底层。
 
 ## 看看效果
@@ -54,7 +54,7 @@
 | 平台 | 首选实时源（L1） | 本地回退源（L2 / L3） | 展示内容 |
 | --- | --- | --- | --- |
 | **Codex** | `codex app-server`（`account/rateLimits/read` + `account/read`） | `~/.codex/sessions/**/*.jsonl` 本地会话日志 | 5 小时 / 周额度、重置倒计时、脱敏账号、套餐档位、活跃模型、今日请求与 Token |
-| **Antigravity** | `agy --settings` 单次会话 `statusLine`（失败回退 `agy -p=/usage`） | 本地 `transcript.jsonl` + 手动周期校准 | Gemini & Claude / GPT 4 窗口、重置倒计时、脱敏账号、套餐档位、活跃模型、今日请求与 Token |
+| **Antigravity** | `agy --log-file /dev/null usage --json` | 本地 `transcript.jsonl` + 手动周期校准 | Gemini & Claude / GPT 4 窗口、重置倒计时、活跃模型、今日请求与 Token |
 
 ## 快速上手
 
@@ -194,7 +194,7 @@ open "/Applications/Token Monitor.app"
 写给想了解实现原理的进阶用户。
 
 - **纯 Rust + Rune 原生渲染**：Workspace 严格隔离 `crates/core`（纯业务逻辑，零 GUI 依赖，可独立单测）与 `crates/app`（基于 `anomalyco/rune` 的原生 Metal 渲染与 macOS `NSStatusBar` 面板），启动快、内存占用低。
-- **零侵入单次会话探针**：Antigravity 采集通过 `agy --settings` 传入临时单次会话 `statusLine` 配置读取结构化 JSON，绝不改写用户本机的 `settings.json`。
+- **非交互零打扰探针**：Antigravity 采集走官方 `agy --log-file /dev/null usage --json`（禁用后台自动更新并带 25 秒超时控制），不改写用户 `settings.json`、不堆积 CLI 日志，合盖休眠断网时也不会误弹 Google 登录页。
 - **事件去重与复盘底层**：SQLite `usage_events` 表以确定性 `event_uid` 对每条本地会话记录去重入库，已预留 `daily_usage_summary` 与 `project_usage_summary` 聚合查询，方便后续扩展按天 / 按项目复盘视图。
 - **可扩展适配器接口**：在 `crates/core/src/providers/` 实现 `QuotaProvider` Trait 并注册即可接入新模型（如 Claude Code、Cursor、DeepSeek、OpenRouter 等），详见[架构与数据源设计](docs/architecture.md)。
 
